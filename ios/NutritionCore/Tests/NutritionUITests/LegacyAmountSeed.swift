@@ -8,7 +8,7 @@ import SwiftData
 /// build enables; the store itself carries no test-only seam.
 enum LegacyAmountSeed {
     static func seed(storeAt url: URL, intakeID: String, amountsByComponent: [String: String]) throws {
-        let schema = Schema(versionedSchema: JournalSchemaV10.self)
+        let schema = Schema(versionedSchema: JournalSchemaV11.self)
         let container = try ModelContainer(
             for: schema, migrationPlan: JournalMigrationPlan.self,
             configurations: ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none))
