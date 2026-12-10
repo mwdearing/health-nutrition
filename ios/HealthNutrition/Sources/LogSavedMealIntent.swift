@@ -150,7 +150,7 @@ struct SavedMealQuery: EntityQuery {
     func suggestedEntities() async throws -> [SavedMealEntity] {
         SavedMealPickerPolicy
             .enumerated(
-                (try? Self.makeStore().meals()) ?? [],
+                try Self.makeStore().meals(),
                 isUnlocked: Self.isDeviceUnlocked(), isBusy: AppServicesRegistry.isBusy)
             .map { SavedMealEntity(id: $0.id, name: $0.name) }
     }
