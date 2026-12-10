@@ -135,18 +135,22 @@ struct SavedMealQuery: EntityQuery {
     @MainActor
     static var isDeviceUnlocked: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
 
+    /// The store the query reads from. Tests swap it for a store that cannot be read.
+    static var makeStore: () -> any SavedMealStoring = { UserDefaultsSavedMealStore() }
+
     @MainActor
     func entities(for identifiers: [SavedMealEntity.ID]) async throws -> [SavedMealEntity] {
-        let meals = try? UserDefaultsSavedMealStore().meals()
+        let meals = try? Self.makeStore().meals()
         let unlocked = Self.isDeviceUnlocked() && !AppServicesRegistry.isBusy
         return Self.entities(for: identifiers, in: meals, revealNames: unlocked)
     }
 
+    /// Throws when the list cannot be read, so the picker shows an error instead of an empty list (#775).
     @MainActor
     func suggestedEntities() async throws -> [SavedMealEntity] {
         SavedMealPickerPolicy
             .enumerated(
-                (try? UserDefaultsSavedMealStore().meals()) ?? [],
+                (try? Self.makeStore().meals()) ?? [],
                 isUnlocked: Self.isDeviceUnlocked(), isBusy: AppServicesRegistry.isBusy)
             .map { SavedMealEntity(id: $0.id, name: $0.name) }
     }
