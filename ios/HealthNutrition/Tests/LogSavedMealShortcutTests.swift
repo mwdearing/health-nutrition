@@ -4,6 +4,14 @@ import XCTest
 
 @testable import HealthNutrition
 
+/// A saved-meal store whose list cannot be read, as a damaged value would be.
+private final class UnreadableSavedMealStore: SavedMealStoring, @unchecked Sendable {
+    func meals() throws -> [SavedMeal] { throw SavedMealError.unreadable }
+    func update(_ change: (inout [SavedMeal]) throws -> Void) throws { throw SavedMealError.unreadable }
+    func eraseEpoch() -> String? { nil }
+    func ensureEraseEpoch() -> String { "" }
+}
+
 /// What "Log a saved meal" logs and says back. Synthetic names and ids only.
 final class LogSavedMealShortcutTests: XCTestCase {
     private struct WriteFailed: Error {}
@@ -153,6 +161,26 @@ final class LogSavedMealShortcutTests: XCTestCase {
         SavedMealQuery.isDeviceUnlocked = { true }
         let open = try await SavedMealQuery().entities(for: ["meal-1"])
         XCTAssertEqual(open.map(\.name), ["Usual breakfast"])
+    }
+
+    /// A saved-meal list that cannot be read must reach the shortcut as an error, not as an empty picker (#775).
+    @MainActor
+    func testAnUnreadableListFailsTheSuggestionsInsteadOfEmptyingThem() async {
+        let makeStore = SavedMealQuery.makeStore
+        let unlocked = SavedMealQuery.isDeviceUnlocked
+        addTeardownBlock { @MainActor in
+            SavedMealQuery.makeStore = makeStore
+            SavedMealQuery.isDeviceUnlocked = unlocked
+        }
+        SavedMealQuery.isDeviceUnlocked = { true }
+        SavedMealQuery.makeStore = { UnreadableSavedMealStore() }
+
+        do {
+            let suggested = try await SavedMealQuery().suggestedEntities()
+            XCTFail("An unreadable list was shown as \(suggested.count) meals")
+        } catch {
+            XCTAssertEqual(error as? SavedMealError, .unreadable)
+        }
     }
 
     /// The picker lists saved meals only while the device is unlocked and no erase or import runs.
