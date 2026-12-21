@@ -172,3 +172,12 @@ def test_swift_lint_triggers_on_attribution_workflow() -> None:
     attribution = ".github/workflows/attribution-check.yml"
     assert attribution in triggers["pull_request"]["paths"]
     assert attribution in triggers["push"]["paths"]
+
+
+def test_attribution_checkout_is_pinned_to_the_base_commit() -> None:
+    workflow = REPO / ".github" / "workflows" / "attribution-check.yml"
+    raw = yaml.safe_load(workflow.read_text())
+    steps = raw["jobs"]["attribution"]["steps"]
+    checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+    assert len(checkouts) == 1
+    assert checkouts[0]["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
