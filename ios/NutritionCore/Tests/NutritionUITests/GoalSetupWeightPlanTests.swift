@@ -266,6 +266,31 @@ final class GoalSetupWeightPlanTests: XCTestCase {
         XCTAssertEqual(store.planWrites, 0)
     }
 
+    /// A save-time goal-weight notice survives a unit switch that leaves no estimate to redraw (#1104). The pace
+    /// has to change for the switch to redraw the estimate, so it is moved to a value the other unit rounds.
+    func testAResultNoticeSurvivesAUnitSwitchThatLeavesNoEstimate() throws {
+        let store = GoalSetupPlanStore()
+        let prefs = InMemoryDisplayPreferences(unitSystem: .metric)
+        let goals = GoalsViewModel(store: store, preferences: prefs)
+        goals.load()
+        let model = GoalSetupViewModel(goals: goals)
+        answer(model, aim: .lose)
+        walk(model, to: .pace)
+        model.selectedPaceKilograms = model.paceOptions[1].kilogramsPerWeek
+        model.goalWeightKilogramsText = "75"
+        walk(model, to: .results)
+        model.weightKilogramsText = "70"
+        XCTAssertFalse(model.save())
+        XCTAssertEqual(model.resultError, GoalSetupViewModel.goalWeightBelowNotice)
+
+        model.weightKilogramsText = ""
+        model.selectedPaceKilograms = Decimal(string: "0.45")
+        prefs.setUnitSystem(.usCustomary)
+        model.unitSystemDidChange()
+
+        XCTAssertEqual(model.resultError, GoalSetupViewModel.goalWeightBelowNotice)
+    }
+
     func testWithoutAPlanStoreTheTargetsStillSave() throws {
         let store = InMemoryGoalStore(goals: [])
         let model = makeModel(store: store)
