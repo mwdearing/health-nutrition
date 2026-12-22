@@ -252,17 +252,19 @@ public final class GoalSetupViewModel: ObservableObject, Identifiable {
             let edited = draftTargets.filter { estimated[$0.key] != $0.value }
             let notices = (fields: fieldErrors, result: resultError)
             calculate()
+            var kept: [String: String] = [:]
             if !draftTargets.isEmpty {
                 for (key, text) in edited { draftTargets[key] = text }
                 // A field whose text is unchanged keeps the notice a save gave it: an edited draft, or a field
                 // the estimate does not write. A draft the estimate rewrote starts without one.
-                let kept = notices.fields.filter { edited[$0.key] != nil || draftTargets[$0.key] == nil }
+                kept = notices.fields.filter { edited[$0.key] != nil || draftTargets[$0.key] == nil }
                 fieldErrors.merge(kept) { _, saved in saved }
-                // The notice for fields that cannot be saved comes back only with a field it names; any other
-                // notice from a save, such as a failed write, still applies after the switch.
-                if resultError == nil, let result = notices.result, result != Self.fieldsNotice || !kept.isEmpty {
-                    resultError = result
-                }
+            }
+            // The notice for fields that cannot be saved comes back only with a field it names; any other
+            // notice from a save, such as a goal weight or a failed write, still applies after the switch, even
+            // when no estimate can be drawn again (#1104).
+            if resultError == nil, let result = notices.result, result != Self.fieldsNotice || !kept.isEmpty {
+                resultError = result
             }
         }
     }
