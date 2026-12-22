@@ -1104,7 +1104,7 @@ private struct StoredNutrient: Codable {
 /// already met by the two conformances above. Declaring the refinement says so at the type, so a caller
 /// building a `RelayDeliveryWorker` over this store is checked here rather than at the worker's own
 /// initializer.
-public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDeleteHold, HealthKitWrittenLedger, JournalSnapshotSource, JournalLibraryExclusions,
+public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDeleteHold, HealthKitWrittenLedger, JournalSnapshotSource, JournalLibraryExclusions, JournalFavoriteExclusions,
     JournalLoggedUnits,
     JournalTombstoneSource, RelayDeliveryStore, JournalRestoreTarget, JournalRestoreProgress, JournalErasing,
     JournalMealEditing,
@@ -1668,6 +1668,15 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
             // Rows left by an earlier store must not hide a restored entry's product, so they go first. The rows
             // written below are the choices the file states; a file older than version 5 states none.
             for row in try context.fetch(FetchDescriptor<JournalSchemaV9.LibraryExclusionRecord>()) { context.delete(row) }
+            // The same for the favorites this file restores: a favorite the file carries as saved to Library has no row.
+            let restoredFavoriteIDs = Set(plan.favorites.map(\.id))
+            for row in try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>())
+            where restoredFavoriteIDs.contains(row.favoriteID) {
+                context.delete(row)
+            }
+            for id in Set(plan.keptFavoriteIDs) where restoredFavoriteIDs.contains(id) {
+                context.insert(JournalSchemaV11.ExcludedFavoriteRecord(favoriteID: id))
+            }
             let restoredIDs = Set(plan.entries.map { $0.intake.id })
             for id in Set(plan.keptOutOfLibrary) where restoredIDs.contains(id) {
                 context.insert(JournalSchemaV9.LibraryExclusionRecord(intakeID: id))
@@ -1899,6 +1908,7 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
         _ = try commitLocked(injectable: true, onSaved: {}) { context in
             for row in try context.fetch(FetchDescriptor<JournalSchemaV10.LoggedUnitRecord>()) { context.delete(row) }
             for row in try context.fetch(FetchDescriptor<JournalSchemaV9.LibraryExclusionRecord>()) { context.delete(row) }
+            for row in try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>()) { context.delete(row) }
             for row in try context.fetch(FetchDescriptor<JournalSchemaV8.HealthKitWrittenRecord>()) { context.delete(row) }
             for row in try context.fetch(FetchDescriptor<JournalSchemaV7.ProductOperationRecord>()) { context.delete(row) }
             for row in try context.fetch(FetchDescriptor<JournalSchemaV7.ProductAccountRecord>()) { context.delete(row) }
@@ -2487,6 +2497,25 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
             guard let unit = try? MeasureUnit(symbol: row.unitSymbol) else { return nil }
             return JournalLoggedUnit(intakeID: row.intakeID, componentID: row.componentID, unit: unit)
         }
+    }
+
+    /// Records that a favorite repeats with "Save to Library" off. Written before the favorite is saved, and a row
+    /// that already exists is left as it is.
+    public func keepFavoriteOutOfLibrary(favoriteID: String) throws {
+        try commit { context in
+            let id = favoriteID
+            let existing = try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>(
+                predicate: #Predicate<JournalSchemaV11.ExcludedFavoriteRecord> { $0.favoriteID == id }))
+            if existing.isEmpty {
+                context.insert(JournalSchemaV11.ExcludedFavoriteRecord(favoriteID: id))
+            }
+        }
+    }
+
+    /// The favorites that repeat with their product kept out of Library > Products.
+    public func favoriteIDsNotSavedToLibrary() throws -> Set<String> {
+        let context = ModelContext(try openContainer())
+        return Set(try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>()).map(\.favoriteID))
     }
 
     /// The entries whose product is kept out of Library > Products.

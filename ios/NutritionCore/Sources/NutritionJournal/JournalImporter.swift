@@ -1019,6 +1019,7 @@ public enum JournalImporter {
             products: productsByID.values.sorted { $0.snapshotID < $1.snapshotID }, favorites: favorites,
             savedMeals: try restoredSavedMeals(document.savedMeals, products: productsByID),
             keptOutOfLibrary: document.keptOutOfLibrary,
+            keptFavoriteIDs: document.favorites.filter(\.keptOutOfLibrary).map(\.id),
             loggedUnits: try restoredLoggedUnits(document.loggedUnits),
             goals: try restoredGoals(document.goals),
             medications: restored.medications, medicationDoses: restored.doses)

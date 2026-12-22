@@ -356,15 +356,19 @@ public final class LibraryViewModel: ObservableObject {
             standaloneProducts = try productStore?.customProducts() ?? []
             let stored = try favorites.list()
             let favoriteKeys = Set(stored.map(Self.key(of:)))
+            let keptFavoriteIDs = try (store as? JournalFavoriteExclusions)?.favoriteIDsNotSavedToLibrary() ?? []
             let recents = try RecentItemsProvider(store: store).recents()
             let foods = try RecentItemsProvider(store: store).foods()
             let frequents = try FrequentItemsProvider(store: store).frequents(limit: .max)
             let loggedUnitIndex = try LoggedUnitIndex.loadOrThrow(from: store)
             let favoriteTemplates: [RepeatTemplate] = stored.map { favorite in
                 // A malformed favorite shows as unknown and cannot be repeated.
-                RepeatTemplate(favorite: favorite, loggedUnitIndex: loggedUnitIndex) ?? RepeatTemplate(
+                var template = RepeatTemplate(favorite: favorite, loggedUnitIndex: loggedUnitIndex) ?? RepeatTemplate(
                     displayName: favorite.displayName, category: favorite.category, meal: favorite.meal, components: [],
                     productSnapshotID: favorite.productSnapshotID)
+                // A favorite starred from an entry kept out of Library repeats with its product kept out too (#414).
+                template.keepsOutOfLibrary = keptFavoriteIDs.contains(favorite.id)
+                return template
             }
             // What each product the screen names is, read once per snapshot rather than once per row: a
             // favorite and a recent can repeat the same product, and each read is a store query. A
@@ -628,6 +632,10 @@ public final class LibraryViewModel: ObservableObject {
                     try units.recordLoggedUnit(JournalLoggedUnit(
                         intakeID: favorite.id, componentID: component.componentID, unit: loggedUnit))
                 }
+            }
+            // The choice is written before the favorite, so a failure leaves nothing that repeats into Library.
+            if item.template.keepsOutOfLibrary {
+                try (store as? JournalFavoriteExclusions)?.keepFavoriteOutOfLibrary(favoriteID: favorite.id)
             }
             try favorites.add(favorite)
             load()

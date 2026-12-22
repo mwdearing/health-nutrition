@@ -342,6 +342,9 @@ public struct JournalExportFavorite: Sendable, Hashable, Codable {
     public var meal: String?
     public var productSnapshotID: String?
     public var components: [JournalExportComponent]
+    /// True when the favorite repeats with its product kept out of Library, from version 10. Absent (false) in an
+    /// earlier document and in every favorite that is saved to Library, so only the favorites kept out carry it.
+    public var keptOutOfLibrary: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -350,6 +353,29 @@ public struct JournalExportFavorite: Sendable, Hashable, Codable {
         case meal
         case productSnapshotID = "product_snapshot_id"
         case components
+        case keptOutOfLibrary = "kept_out_of_library"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        category = try container.decode(String.self, forKey: .category)
+        meal = try container.decodeIfPresent(String.self, forKey: .meal)
+        productSnapshotID = try container.decodeIfPresent(String.self, forKey: .productSnapshotID)
+        components = try container.decode([JournalExportComponent].self, forKey: .components)
+        keptOutOfLibrary = try container.decodeIfPresent(Bool.self, forKey: .keptOutOfLibrary) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(displayName, forKey: .displayName)
+        try container.encode(category, forKey: .category)
+        try container.encodeIfPresent(meal, forKey: .meal)
+        try container.encodeIfPresent(productSnapshotID, forKey: .productSnapshotID)
+        try container.encode(components, forKey: .components)
+        if keptOutOfLibrary { try container.encode(true, forKey: .keptOutOfLibrary) }
     }
 
     public init(
@@ -604,14 +630,14 @@ public struct JournalExportSavedMeal: Sendable, Hashable, Codable {
 /// than restore it without them.
 public struct JournalExport: Sendable, Hashable, Codable {
     /// The only schema version this build writes. Bump it when the shape changes.
-    public static let currentSchemaVersion = 9
+    public static let currentSchemaVersion = 10
 
     /// Every version this build reads, in the order they were written.
     ///
     /// Version 1 is here because its documents are still backups people hold: it has no product kind and
     /// nothing else this build cannot read, so a reader that refused it would refuse a person's own
     /// backup. Anything outside this set is refused by value rather than by shape.
-    public static let readableSchemaVersions: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 8, currentSchemaVersion]
+    public static let readableSchemaVersions: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 8, 9, currentSchemaVersion]
 
     public var schemaVersion: Int
     public var exportedAt: Date
@@ -1013,7 +1039,12 @@ public enum JournalExporter {
         }
         var favoriteList: [JournalExportFavorite] = []
         if let favorites {
-            favoriteList = try favorites.list().map { try JournalExportFavorite(favorite: $0) }
+            let keptFavoriteIDs = try (store as? JournalFavoriteExclusions)?.favoriteIDsNotSavedToLibrary() ?? []
+            favoriteList = try favorites.list().map { favorite in
+                var exported = try JournalExportFavorite(favorite: favorite)
+                exported.keptOutOfLibrary = keptFavoriteIDs.contains(favorite.id)
+                return exported
+            }
             // A favorite keeps the product it was made from even when every intake that used it is deleted,
             // because repeating the favorite later needs the snapshot and not just the id.
             for favorite in favoriteList {

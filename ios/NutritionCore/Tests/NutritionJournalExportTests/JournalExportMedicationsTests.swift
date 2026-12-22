@@ -44,14 +44,14 @@ final class JournalExportMedicationsTests: XCTestCase {
     }
 
     func testThisBuildWritesVersion9AndReadsEveryEarlierVersion() {
-        XCTAssertEqual(JournalExport.currentSchemaVersion, 9)
-        XCTAssertEqual(JournalExport.readableSchemaVersions, Set(1...9))
+        XCTAssertEqual(JournalExport.currentSchemaVersion, 10)
+        XCTAssertEqual(JournalExport.readableSchemaVersions, Set(1...10))
     }
 
     func testTheExportCarriesEveryMedicationAndDoseSortedByID() throws {
         let document = try export(store())
 
-        XCTAssertEqual(document.schemaVersion, 9)
+        XCTAssertEqual(document.schemaVersion, 10)
         XCTAssertEqual(document.medications, [
             JournalExportMedication(
                 id: vial.id.uuidString, name: "Example vial", unit: "mg", scheduleDays: 7, isArchived: false),
