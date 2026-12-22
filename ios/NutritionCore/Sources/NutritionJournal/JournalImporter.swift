@@ -752,7 +752,15 @@ public enum JournalImporter {
         let favoriteList = try objects(root["favorites"], path: "$.favorites")
         for (index, item) in favoriteList.enumerated() {
             let path = "$.favorites[\(index)]"
-            let favorite = try object(item, path: path)
+            var favorite = try object(item, path: path)
+            // From version 10 a favorite may carry `kept_out_of_library`, written only when true. It is a Bool and is
+            // checked here; any earlier version still refuses it as a key the schema does not define.
+            if version >= 10, let kept = favorite["kept_out_of_library"] {
+                guard kept is Bool else {
+                    throw JournalImportError.malformed("\(path).kept_out_of_library must be true or false")
+                }
+                favorite["kept_out_of_library"] = nil
+            }
             try checkObject(favorite, keys: JournalImportV1Keys.favorite, path: path, version: version)
             try checkMinimumLengthOne(
                 favorite, keys: ["id", "display_name", "category"], path: path, version: version)
