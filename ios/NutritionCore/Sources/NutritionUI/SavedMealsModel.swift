@@ -126,6 +126,13 @@ public final class SavedMealsModel: ObservableObject {
                     }
                 }
             }
+            // An item saved from an entry kept out of Library is kept out too, so logging the meal later does not
+            // save its product to Library (#414). Each row is written before the meal, like the units above.
+            if let exclusions = journal as? JournalFavoriteExclusions {
+                for (itemID, template) in zip(itemIDs, templates) where template.keepsOutOfLibrary {
+                    try exclusions.keepFavoriteOutOfLibrary(favoriteID: itemID)
+                }
+            }
             let saved = try book.add(name: name, meal: meal, templates: templates, itemIDs: itemIDs)
             load()
             notice = "Saved \(saved.name). Log it again from Add, in Search foods."
