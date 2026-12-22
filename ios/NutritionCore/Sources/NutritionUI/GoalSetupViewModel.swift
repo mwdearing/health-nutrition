@@ -263,7 +263,7 @@ public final class GoalSetupViewModel: ObservableObject, Identifiable {
             // The notice for fields that cannot be saved comes back only with a field it names; any other
             // notice from a save, such as a goal weight or a failed write, still applies after the switch, even
             // when no estimate can be drawn again (#1104).
-            if resultError == nil, let result = notices.result, result != Self.fieldsNotice || !kept.isEmpty {
+            if !draftTargets.isEmpty, resultError == nil, let result = notices.result, result != Self.fieldsNotice || !kept.isEmpty {
                 resultError = result
             }
         }
