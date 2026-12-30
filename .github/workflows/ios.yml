@@ -34,6 +34,7 @@ on:
       - "scripts/tests/test_entitlements.py"
       - "scripts/tests/test_account_presentations.py"
       - "scripts/tests/test_dependency_workflow_locks.py"
+      - "scripts/tests/test_small_tap_targets.py"
       - "scripts/ci-requirements.in"
       - "scripts/ci-requirements.txt"
   push:
@@ -68,6 +69,7 @@ on:
       - "scripts/tests/test_entitlements.py"
       - "scripts/tests/test_account_presentations.py"
       - "scripts/tests/test_dependency_workflow_locks.py"
+      - "scripts/tests/test_small_tap_targets.py"
       - "scripts/ci-requirements.in"
       - "scripts/ci-requirements.txt"
   # Manual runs only. Builds an unsigned device .ipa so it can be signed and sideloaded locally;
@@ -128,7 +130,7 @@ jobs:
       - name: Check the Diary week strip guard
         run: python -m pytest -q -p no:cacheprovider scripts/tests/test_diary_week_strip.py
       - name: Check privacy and restore documentation against behavior
-        run: python -m pytest -q -p no:cacheprovider scripts/tests/test_privacy_documentation_consistency.py scripts/tests/test_journal_restore_import_race.py scripts/tests/test_journal_export_contract.py
+        run: python -m pytest -q -p no:cacheprovider scripts/tests/test_privacy_documentation_consistency.py scripts/tests/test_journal_restore_import_race.py scripts/tests/test_journal_export_contract.py scripts/tests/test_small_tap_targets.py
       - name: Check the Log redesign guard
         run: python -m pytest -q -p no:cacheprovider scripts/tests/test_log_redesign.py
       - name: Check the Add sheet guard
