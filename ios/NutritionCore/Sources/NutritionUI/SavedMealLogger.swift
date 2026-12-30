@@ -65,6 +65,7 @@ public struct SavedMealLogger {
         var created: [String] = []
         var skipped = 0
         let loggedUnitIndex = try LoggedUnitIndex.loadOrThrow(from: store)
+        let keptItemIDs = try (store as? JournalFavoriteExclusions)?.favoriteIDsNotSavedToLibrary() ?? []
         for item in saved.items {
             guard var template = RepeatTemplate(favorite: item, loggedUnitIndex: loggedUnitIndex),
                 !template.components.isEmpty
@@ -73,6 +74,8 @@ public struct SavedMealLogger {
                 continue
             }
             template.meal = meal?.rawValue
+            // An item saved from an entry kept out of Library logs with its product kept out too (#414).
+            template.keepsOutOfLibrary = keptItemIDs.contains(item.id)
             do {
                 created.append(try repeater.create(from: template, now: now))
             } catch IntakeRepeatError.productUnavailable {

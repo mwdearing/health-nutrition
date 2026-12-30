@@ -515,6 +515,20 @@ final class SupplementStackTests: XCTestCase {
         XCTAssertTrue(model.candidates.isEmpty)
     }
 
+    func testASupplementAddedFromAKeptOutRecentStaysOutOfLibrary() throws {
+        let store = try makeStore()
+        let favorites = try makeFavorites()
+        let id = try log(store, at: now.addingTimeInterval(-3_600), product: supplement())
+        try store.keepOutOfLibrary(intakeID: id)
+        let model = makeModel(store: store, favorites: favorites, schedules: try makeSchedules())
+        model.load(now: now)
+
+        XCTAssertTrue(model.add(try XCTUnwrap(model.candidates.first), schedule: .standard, now: now))
+
+        let saved = try XCTUnwrap(try favorites.list().first)
+        XCTAssertEqual(try store.favoriteIDsNotSavedToLibrary(), [saved.id])
+    }
+
     func testNothingThatMatchesAnItemOnTheListIsOfferedOrAdded() throws {
         let store = try makeStore()
         let favorites = try makeFavorites()

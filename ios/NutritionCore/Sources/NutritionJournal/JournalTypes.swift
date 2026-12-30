@@ -426,6 +426,15 @@ public protocol JournalLibraryExclusions: AnyObject, Sendable {
     func intakeIDsNotSavedToLibrary() throws -> Set<String>
 }
 
+/// The favorites starred from an entry kept out of Library. A separate protocol, so stores that predate it need not
+/// change. A favorite with no row here repeats into Library, as every favorite did before the choice existed (#414).
+public protocol JournalFavoriteExclusions: AnyObject, Sendable {
+    /// Records that the favorite repeats with "Save to Library" off. Written before the favorite is saved.
+    func keepFavoriteOutOfLibrary(favoriteID: String) throws
+    /// The favorites that repeat with their product kept out of Library > Products.
+    func favoriteIDsNotSavedToLibrary() throws -> Set<String>
+}
+
 /// The unit one component of an entry was logged in, when that unit is a spoon, a cup or fluid ounces and the
 /// amount is stored in milliliters. The stored amount is the same quantity either way.
 public struct JournalLoggedUnit: Sendable, Hashable {
@@ -650,6 +659,9 @@ public struct JournalRestorePlan: Sendable {
     public var savedMeals: [JournalSavedMeal]
     /// Intakes restored with their product kept out of Library > Products. Written in the same save as the entries.
     public var keptOutOfLibrary: [String]
+    /// The favorites restored with their product kept out of Library, from version 10. Written in the same save as the
+    /// favorites' exclusions; only favorites this plan restores are written.
+    public var keptFavoriteIDs: [String]
     /// The units restored entries were logged in, from version 6. Written in the same save as the entries.
     public var loggedUnits: [JournalLoggedUnit]
     /// The daily goals, from version 8. Written only for a nutrient with no goal on the device, never over one.
@@ -663,8 +675,8 @@ public struct JournalRestorePlan: Sendable {
     public init(
         entries: [JournalRestoreEntry], tombstones: [Intake],
         products: [ProductDefinition], favorites: [FavoriteTemplate], savedMeals: [JournalSavedMeal] = [],
-        keptOutOfLibrary: [String] = [], loggedUnits: [JournalLoggedUnit] = [], goals: [NutrientGoal] = [],
-        medications: [Medication] = [], medicationDoses: [MedicationDose] = []
+        keptOutOfLibrary: [String] = [], keptFavoriteIDs: [String] = [], loggedUnits: [JournalLoggedUnit] = [],
+        goals: [NutrientGoal] = [], medications: [Medication] = [], medicationDoses: [MedicationDose] = []
     ) {
         self.entries = entries
         self.tombstones = tombstones
@@ -672,6 +684,7 @@ public struct JournalRestorePlan: Sendable {
         self.favorites = favorites
         self.savedMeals = savedMeals
         self.keptOutOfLibrary = keptOutOfLibrary
+        self.keptFavoriteIDs = keptFavoriteIDs
         self.loggedUnits = loggedUnits
         self.goals = goals
         self.medications = medications

@@ -201,6 +201,17 @@ final class SavedMealsTests: XCTestCase {
         XCTAssertEqual(Set(amounts), [40, 0.5])
     }
 
+    func testAnItemKeptOutOfLibraryLogsWithItsProductKeptOutAndTheOthersDoNot() throws {
+        let journal = try makeJournal()
+        let saved = try savedMeal([template("Oats"), template("Milk", amount: 0.5, unit: .L)])
+        try journal.keepFavoriteOutOfLibrary(favoriteID: saved.items[0].id)
+
+        let result = try SavedMealLogger(store: journal, timeZoneIdentifier: "UTC").log(saved, as: .lunch, now: now)
+
+        XCTAssertEqual(result.createdIDs.count, 2)
+        XCTAssertEqual(try journal.intakeIDsNotSavedToLibrary(), [result.createdIDs[0]])
+    }
+
     func testLoggingWithNoMealStatesNone() throws {
         let journal = try makeJournal()
         let saved = try savedMeal([template("Oats")])

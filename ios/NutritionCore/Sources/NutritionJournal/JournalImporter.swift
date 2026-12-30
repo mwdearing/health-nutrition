@@ -752,7 +752,15 @@ public enum JournalImporter {
         let favoriteList = try objects(root["favorites"], path: "$.favorites")
         for (index, item) in favoriteList.enumerated() {
             let path = "$.favorites[\(index)]"
-            let favorite = try object(item, path: path)
+            var favorite = try object(item, path: path)
+            // From version 10 a favorite may carry `kept_out_of_library`, written only when true. It is a Bool and is
+            // checked here; any earlier version still refuses it as a key the schema does not define.
+            if version >= 10, let kept = favorite["kept_out_of_library"] {
+                guard isJSONBoolean(kept) else {
+                    throw JournalImportError.malformed("\(path).kept_out_of_library must be true or false")
+                }
+                favorite["kept_out_of_library"] = nil
+            }
             try checkObject(favorite, keys: JournalImportV1Keys.favorite, path: path, version: version)
             try checkMinimumLengthOne(
                 favorite, keys: ["id", "display_name", "category"], path: path, version: version)
@@ -800,7 +808,14 @@ public enum JournalImporter {
                 for (itemIndex, mealItem) in try objects(savedMeal["items"], path: "\(path).items").enumerated() {
                     let itemPath = "\(path).items[\(itemIndex)]"
                     let template = try object(mealItem, path: itemPath)
-                    try checkObject(template, keys: JournalImportV4Keys.favorite, path: itemPath, version: version)
+                    var templateFields = template
+                    if version >= 10, let kept = templateFields["kept_out_of_library"] {
+                        guard isJSONBoolean(kept) else {
+                            throw JournalImportError.malformed("\(itemPath).kept_out_of_library must be true or false")
+                        }
+                        templateFields["kept_out_of_library"] = nil
+                    }
+                    try checkObject(templateFields, keys: JournalImportV4Keys.favorite, path: itemPath, version: version)
                     try checkMinimumLengthOne(
                         template, keys: ["id", "display_name", "category"], path: itemPath, version: version)
                     try checkComponents(template["components"], path: "\(itemPath).components", version: version)
@@ -873,6 +888,12 @@ public enum JournalImporter {
     /// names the first one that is wrong rather than whichever the dictionary happened to hash to. The
     /// version it was checked against is named in the message, because "a key this build does not know"
     /// is a different thing in a version 1 document and in a version 2 one.
+    /// JSONSerialization hands back 0 and 1 as numbers that also bridge to Bool, so the JSON type is checked.
+    private static func isJSONBoolean(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
     private static func checkObject(
         _ fields: [String: Any], keys: Set<String>, path: String, version: Int
     ) throws {
@@ -1019,6 +1040,8 @@ public enum JournalImporter {
             products: productsByID.values.sorted { $0.snapshotID < $1.snapshotID }, favorites: favorites,
             savedMeals: try restoredSavedMeals(document.savedMeals, products: productsByID),
             keptOutOfLibrary: document.keptOutOfLibrary,
+            keptFavoriteIDs: (document.favorites + document.savedMeals.flatMap(\.items))
+                .filter(\.keptOutOfLibrary).map(\.id),
             loggedUnits: try restoredLoggedUnits(document.loggedUnits),
             goals: try restoredGoals(document.goals),
             medications: restored.medications, medicationDoses: restored.doses)
