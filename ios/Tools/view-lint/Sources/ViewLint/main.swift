@@ -350,6 +350,13 @@ func swiftFiles(_ path: String) -> [String] {
     return files.sorted()
 }
 
+/// Whether the line ends in a `// lint-allow: <rules>` comment naming `rule`, as the Python lint reads it.
+func isAllowed(_ rule: String, on line: Substring) -> Bool {
+    guard let marker = line.range(of: "lint-allow:", options: .backwards),
+          line[..<marker.lowerBound].trimmingCharacters(in: .whitespaces).hasSuffix("//") else { return false }
+    return line[marker.upperBound...].split(whereSeparator: { $0 == " " || $0 == "," }).contains { $0 == rule }
+}
+
 var failed = false
 var usageError = false
 if CommandLine.arguments.count < 2 {
@@ -372,7 +379,9 @@ for argument in CommandLine.arguments.dropFirst() {
         if ProcessInfo.processInfo.environment["VIEW_LINT_DUMP"] != nil { print(tree.debugDescription) }
         let linter = Linter(path: file, tree: tree)
         linter.walk(tree)
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
         for (line, rule, message) in linter.findings.sorted(by: { $0.0 < $1.0 }) {
+            if line <= lines.count, isAllowed(rule, on: lines[line - 1]) { continue }
             print("\(file):\(line): \(rule): \(message)")
             failed = true
         }
