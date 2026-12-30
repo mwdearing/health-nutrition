@@ -1062,6 +1062,14 @@ public enum JournalExporter {
         var savedMealList: [JournalExportSavedMeal] = []
         if let savedMeals {
             savedMealList = try savedMeals.journalSavedMeals().map { try JournalExportSavedMeal(savedMeal: $0) }
+            // A saved-meal item kept out of Library carries the same flag a favorite does, by its own id.
+            let keptItemIDs = try (store as? JournalFavoriteExclusions)?.favoriteIDsNotSavedToLibrary() ?? []
+            for mealIndex in savedMealList.indices {
+                for itemIndex in savedMealList[mealIndex].items.indices {
+                    savedMealList[mealIndex].items[itemIndex].keptOutOfLibrary =
+                        keptItemIDs.contains(savedMealList[mealIndex].items[itemIndex].id)
+                }
+            }
             // An item keeps its product for the reason a favorite does: logging the meal again needs the snapshot.
             for item in savedMealList.flatMap(\.items) {
                 guard let snapshotID = item.productSnapshotID, productsByID[snapshotID] == nil else { continue }

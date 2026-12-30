@@ -1669,7 +1669,7 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
             // written below are the choices the file states; a file older than version 5 states none.
             for row in try context.fetch(FetchDescriptor<JournalSchemaV9.LibraryExclusionRecord>()) { context.delete(row) }
             // The same for the favorites this file restores: a favorite the file carries as saved to Library has no row.
-            let restoredFavoriteIDs = Set(plan.favorites.map(\.id))
+            let restoredFavoriteIDs = Set(plan.favorites.map(\.id) + plan.savedMeals.flatMap(\.items).map(\.id))
             for row in try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>())
             where restoredFavoriteIDs.contains(row.favoriteID) {
                 context.delete(row)

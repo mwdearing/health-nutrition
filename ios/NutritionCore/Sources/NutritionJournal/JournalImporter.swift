@@ -808,7 +808,14 @@ public enum JournalImporter {
                 for (itemIndex, mealItem) in try objects(savedMeal["items"], path: "\(path).items").enumerated() {
                     let itemPath = "\(path).items[\(itemIndex)]"
                     let template = try object(mealItem, path: itemPath)
-                    try checkObject(template, keys: JournalImportV4Keys.favorite, path: itemPath, version: version)
+                    var templateFields = template
+                    if version >= 10, let kept = templateFields["kept_out_of_library"] {
+                        guard kept is Bool else {
+                            throw JournalImportError.malformed("\(itemPath).kept_out_of_library must be true or false")
+                        }
+                        templateFields["kept_out_of_library"] = nil
+                    }
+                    try checkObject(templateFields, keys: JournalImportV4Keys.favorite, path: itemPath, version: version)
                     try checkMinimumLengthOne(
                         template, keys: ["id", "display_name", "category"], path: itemPath, version: version)
                     try checkComponents(template["components"], path: "\(itemPath).components", version: version)
@@ -1027,7 +1034,8 @@ public enum JournalImporter {
             products: productsByID.values.sorted { $0.snapshotID < $1.snapshotID }, favorites: favorites,
             savedMeals: try restoredSavedMeals(document.savedMeals, products: productsByID),
             keptOutOfLibrary: document.keptOutOfLibrary,
-            keptFavoriteIDs: document.favorites.filter(\.keptOutOfLibrary).map(\.id),
+            keptFavoriteIDs: (document.favorites + document.savedMeals.flatMap(\.items))
+                .filter(\.keptOutOfLibrary).map(\.id),
             loggedUnits: try restoredLoggedUnits(document.loggedUnits),
             goals: try restoredGoals(document.goals),
             medications: restored.medications, medicationDoses: restored.doses)

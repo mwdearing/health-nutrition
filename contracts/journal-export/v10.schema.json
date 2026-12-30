@@ -696,6 +696,10 @@
             "$ref": "#/$defs/component"
           },
           "minItems": 1
+        },
+        "kept_out_of_library": {
+          "type": "boolean",
+          "description": "True when the item logs with its product kept out of Library. Written only when true (version 10)."
         }
       }
     }
