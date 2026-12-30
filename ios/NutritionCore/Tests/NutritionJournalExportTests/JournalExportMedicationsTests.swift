@@ -71,7 +71,7 @@ final class JournalExportMedicationsTests: XCTestCase {
     func testTheJSONStatesBothListsWithEveryKeyAndNullsForWhatIsNotSet() throws {
         let root = try json(try export(store()))
 
-        XCTAssertEqual(root["schema_version"] as? Int, 9)
+        XCTAssertEqual(root["schema_version"] as? Int, 10)
         let medications = try XCTUnwrap(root["medications"] as? [[String: Any]])
         let doses = try XCTUnwrap(root["medication_doses"] as? [[String: Any]])
         XCTAssertEqual(medications.count, 2)
