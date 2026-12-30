@@ -374,7 +374,9 @@ func record(_ piece: TriviaPiece, at position: AbsolutePosition, converter: Sour
     guard case .lineComment(let text) = piece, let marker = text.range(of: "lint-allow:", options: .backwards) else {
         return
     }
-    let rules = text[marker.upperBound...].split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+    // Tokens are read as the Python lint reads them: split on any whitespace or comma, with `_` for `-` accepted.
+    let rules = text[marker.upperBound...].split(whereSeparator: { $0.isWhitespace || $0 == "," })
+        .map { $0.replacingOccurrences(of: "_", with: "-") }
     allowed[converter.location(for: position).line, default: []].formUnion(rules)
 }
 
