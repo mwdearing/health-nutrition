@@ -48,15 +48,23 @@ public enum CommunityError: Error, Equatable, Sendable {
         }
     }
 
+    /// Whether the body is in one of the auth server's own error shapes.
+    static func isAuthServerRefusal(_ body: Data) -> Bool {
+        guard let reply = try? JSONDecoder().decode(AuthErrorBody.self, from: body) else { return false }
+        return reply.errorCode != nil || reply.error != nil
+    }
+
     private struct ErrorBody: Decodable {
         let code: String?
     }
 
     private struct AuthErrorBody: Decodable {
         let errorCode: String?
+        let error: String?
 
         enum CodingKeys: String, CodingKey {
             case errorCode = "error_code"
+            case error
         }
     }
 }

@@ -273,7 +273,9 @@ public actor CommunityAuth {
             return try acceptRefresh(
                 data, response, startedAt: startedAt, startedAtIntent: startedAtIntent, owner: owner
             )
-        case 400, 401, 403:
+        // A 403 ends the session only when the auth server itself wrote it. A firewall or captive-portal page
+        // has no GoTrue error field, so it leaves the session in place to be refreshed later.
+        case 400, 401, 403 where response.statusCode != 403 || CommunityError.isAuthServerRefusal(data):
             let session: CommunitySession?
             do {
                 // Load the session even if an explicit auth attempt has started since this refresh.
