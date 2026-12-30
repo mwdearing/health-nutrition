@@ -320,8 +320,12 @@ public struct TodayView: View {
                 }
             }
             if self.onAddToMeal != nil {
-                Button("Add to \(section.title)") {
+                Button {
                     self.onAddToMeal?(MealLabel(rawValue: section.title.lowercased()))
+                } label: {
+                    Text("Add to \(section.title)")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .font(.subheadline)
                 .foregroundStyle(TokenColors.accent)

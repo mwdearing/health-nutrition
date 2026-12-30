@@ -155,7 +155,11 @@ public struct FirstDayChecklistView: View {
                 }
                 HStack {
                     Spacer(minLength: DesignSpacing.s)
-                    Button("Hide checklist") { model.hide() }
+                    Button { model.hide() } label: {
+                        Text("Hide checklist")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
                         .font(.subheadline)
                         .foregroundStyle(TokenColors.accent)
                         .accessibilityHint("Hides this checklist")
