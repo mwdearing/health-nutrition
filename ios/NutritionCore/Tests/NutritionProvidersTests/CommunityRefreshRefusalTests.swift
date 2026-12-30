@@ -29,7 +29,7 @@ final class CommunityRefreshRefusalTests: XCTestCase {
     }
 
     func testAForbiddenPageWithoutAnAuthErrorKeepsTheSession() async throws {
-        for body in ["<html>Blocked</html>", "{}"] {
+        for body in ["<html>Blocked</html>", "{}", #"{"error":"forbidden"}"#] {
             let (error, session) = try await refresh(status: 403, body: body)
             XCTAssertEqual(error, .permissionDenied)
             XCTAssertNotNil(session)

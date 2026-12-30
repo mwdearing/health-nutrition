@@ -51,7 +51,7 @@ public enum CommunityError: Error, Equatable, Sendable {
     /// Whether the body is in one of the auth server's own error shapes.
     static func isAuthServerRefusal(_ body: Data) -> Bool {
         guard let reply = try? JSONDecoder().decode(AuthErrorBody.self, from: body) else { return false }
-        return reply.errorCode != nil || reply.error != nil
+        return reply.errorCode != nil || reply.error == "invalid_grant"
     }
 
     private struct ErrorBody: Decodable {
