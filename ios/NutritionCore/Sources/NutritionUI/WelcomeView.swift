@@ -41,7 +41,8 @@ public struct WelcomeView: View {
                     Text("Restore from an export")
                         .font(.subheadline)
                         .foregroundStyle(TokenColors.accent)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Restores a journal export file")
