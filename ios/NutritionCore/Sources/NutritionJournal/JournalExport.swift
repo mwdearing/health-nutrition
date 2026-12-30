@@ -412,7 +412,7 @@ public struct JournalExportFavorite: Sendable, Hashable, Codable {
         try encodeNullable(meal, forKey: .meal, in: &container)
         try encodeNullable(productSnapshotID, forKey: .productSnapshotID, in: &container)
         try container.encode(components, forKey: .components)
-        if keptOutOfLibrary { try container.encode(true, forKey: .keptOutOfLibrary) }
+        // mutation: flag not written
     }
 }
 
