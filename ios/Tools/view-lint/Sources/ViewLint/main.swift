@@ -350,11 +350,32 @@ func swiftFiles(_ path: String) -> [String] {
     return files.sorted()
 }
 
-/// Whether the line ends in a `// lint-allow: <rules>` comment naming `rule`, as the Python lint reads it.
-func isAllowed(_ rule: String, on line: Substring) -> Bool {
-    guard let marker = line.range(of: "lint-allow:", options: .backwards),
-          line[..<marker.lowerBound].trimmingCharacters(in: .whitespaces).hasSuffix("//") else { return false }
-    return line[marker.upperBound...].split(whereSeparator: { $0 == " " || $0 == "," }).contains { $0 == rule }
+/// The rules each line allows, read from real `// lint-allow: <rules>` comments, so the same text inside a string
+/// silences nothing and CRLF line endings make no difference.
+func allowedRules(in tree: SourceFileSyntax, converter: SourceLocationConverter) -> [Int: Set<String>] {
+    var allowed: [Int: Set<String>] = [:]
+    for token in tree.tokens(viewMode: .sourceAccurate) {
+        var offset = token.position
+        for piece in token.leadingTrivia.pieces {
+            record(piece, at: offset, converter: converter, into: &allowed)
+            offset = offset.advanced(by: piece.sourceLength.utf8Length)
+        }
+        offset = token.endPositionBeforeTrailingTrivia
+        for piece in token.trailingTrivia.pieces {
+            record(piece, at: offset, converter: converter, into: &allowed)
+            offset = offset.advanced(by: piece.sourceLength.utf8Length)
+        }
+    }
+    return allowed
+}
+
+func record(_ piece: TriviaPiece, at position: AbsolutePosition, converter: SourceLocationConverter,
+            into allowed: inout [Int: Set<String>]) {
+    guard case .lineComment(let text) = piece, let marker = text.range(of: "lint-allow:", options: .backwards) else {
+        return
+    }
+    let rules = text[marker.upperBound...].split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
+    allowed[converter.location(for: position).line, default: []].formUnion(rules)
 }
 
 var failed = false
@@ -379,9 +400,9 @@ for argument in CommandLine.arguments.dropFirst() {
         if ProcessInfo.processInfo.environment["VIEW_LINT_DUMP"] != nil { print(tree.debugDescription) }
         let linter = Linter(path: file, tree: tree)
         linter.walk(tree)
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false)
+        let allowed = allowedRules(in: tree, converter: linter.converter)
         for (line, rule, message) in linter.findings.sorted(by: { $0.0 < $1.0 }) {
-            if line <= lines.count, isAllowed(rule, on: lines[line - 1]) { continue }
+            if allowed[line]?.contains(rule) == true { continue }
             print("\(file):\(line): \(rule): \(message)")
             failed = true
         }
