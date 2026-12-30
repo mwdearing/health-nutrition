@@ -488,6 +488,10 @@ public final class SupplementStackViewModel: ObservableObject {
                         errorMessage = "This supplement has an amount that cannot be saved."
                         return false
                     }
+                    // Written before the favorite is saved, so it is never saved without its choice.
+                    if fresh.template.keepsOutOfLibrary {
+                        try (store as? JournalFavoriteExclusions)?.keepFavoriteOutOfLibrary(favoriteID: favorite.id)
+                    }
                     newFavorite = favorite
                     favoriteID = favorite.id
                     key = Self.matchKey(favorite)
