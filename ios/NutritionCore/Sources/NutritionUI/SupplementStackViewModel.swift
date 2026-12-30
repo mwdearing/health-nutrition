@@ -562,8 +562,12 @@ public final class SupplementStackViewModel: ObservableObject {
             else {
                 return refuse("This item is no longer on your supplements.", now: now)
             }
-            guard let template = RepeatTemplate(
-                favorite: favorite, loggedUnitIndex: try LoggedUnitIndex.loadOrThrow(from: store)),
+            var kept = RepeatTemplate(
+                favorite: favorite, loggedUnitIndex: try LoggedUnitIndex.loadOrThrow(from: store))
+            // A favorite kept out of Library stays out when it is marked Taken, as it does when repeated.
+            let keptIDs = try (store as? JournalFavoriteExclusions)?.favoriteIDsNotSavedToLibrary() ?? []
+            kept?.keepsOutOfLibrary = keptIDs.contains(favorite.id)
+            guard let template = kept,
                 !template.components.isEmpty
             else {
                 errorMessage = "This item has no amounts to log."

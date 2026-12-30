@@ -756,7 +756,7 @@ public enum JournalImporter {
             // From version 10 a favorite may carry `kept_out_of_library`, written only when true. It is a Bool and is
             // checked here; any earlier version still refuses it as a key the schema does not define.
             if version >= 10, let kept = favorite["kept_out_of_library"] {
-                guard kept is Bool else {
+                guard isJSONBoolean(kept) else {
                     throw JournalImportError.malformed("\(path).kept_out_of_library must be true or false")
                 }
                 favorite["kept_out_of_library"] = nil
@@ -810,7 +810,7 @@ public enum JournalImporter {
                     let template = try object(mealItem, path: itemPath)
                     var templateFields = template
                     if version >= 10, let kept = templateFields["kept_out_of_library"] {
-                        guard kept is Bool else {
+                        guard isJSONBoolean(kept) else {
                             throw JournalImportError.malformed("\(itemPath).kept_out_of_library must be true or false")
                         }
                         templateFields["kept_out_of_library"] = nil
@@ -888,6 +888,12 @@ public enum JournalImporter {
     /// names the first one that is wrong rather than whichever the dictionary happened to hash to. The
     /// version it was checked against is named in the message, because "a key this build does not know"
     /// is a different thing in a version 1 document and in a version 2 one.
+    /// JSONSerialization hands back 0 and 1 as numbers that also bridge to Bool, so the JSON type is checked.
+    private static func isJSONBoolean(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
     private static func checkObject(
         _ fields: [String: Any], keys: Set<String>, path: String, version: Int
     ) throws {

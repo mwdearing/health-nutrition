@@ -367,17 +367,6 @@ public struct JournalExportFavorite: Sendable, Hashable, Codable {
         keptOutOfLibrary = try container.decodeIfPresent(Bool.self, forKey: .keptOutOfLibrary) ?? false
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(displayName, forKey: .displayName)
-        try container.encode(category, forKey: .category)
-        try container.encodeIfPresent(meal, forKey: .meal)
-        try container.encodeIfPresent(productSnapshotID, forKey: .productSnapshotID)
-        try container.encode(components, forKey: .components)
-        if keptOutOfLibrary { try container.encode(true, forKey: .keptOutOfLibrary) }
-    }
-
     public init(
         id: String, displayName: String, category: String, meal: String?, productSnapshotID: String?,
         components: [JournalExportComponent]
@@ -423,6 +412,7 @@ public struct JournalExportFavorite: Sendable, Hashable, Codable {
         try encodeNullable(meal, forKey: .meal, in: &container)
         try encodeNullable(productSnapshotID, forKey: .productSnapshotID, in: &container)
         try container.encode(components, forKey: .components)
+        if keptOutOfLibrary { try container.encode(true, forKey: .keptOutOfLibrary) }
     }
 }
 

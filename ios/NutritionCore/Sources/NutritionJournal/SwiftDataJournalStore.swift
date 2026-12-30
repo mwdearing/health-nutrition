@@ -1668,13 +1668,12 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
             // Rows left by an earlier store must not hide a restored entry's product, so they go first. The rows
             // written below are the choices the file states; a file older than version 5 states none.
             for row in try context.fetch(FetchDescriptor<JournalSchemaV9.LibraryExclusionRecord>()) { context.delete(row) }
-            // The same for the favorites this file restores: a favorite the file carries as saved to Library has no row.
+            // Favorite choices are only added, never removed: if a later step of the restore fails, a choice the
+            // phone already held is still there, and a leftover row only keeps a product out of Library.
             let restoredFavoriteIDs = Set(plan.favorites.map(\.id) + plan.savedMeals.flatMap(\.items).map(\.id))
-            for row in try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>())
-            where restoredFavoriteIDs.contains(row.favoriteID) {
-                context.delete(row)
-            }
-            for id in Set(plan.keptFavoriteIDs) where restoredFavoriteIDs.contains(id) {
+            let heldFavoriteIDs = Set(
+                try context.fetch(FetchDescriptor<JournalSchemaV11.ExcludedFavoriteRecord>()).map(\.favoriteID))
+            for id in Set(plan.keptFavoriteIDs).subtracting(heldFavoriteIDs) where restoredFavoriteIDs.contains(id) {
                 context.insert(JournalSchemaV11.ExcludedFavoriteRecord(favoriteID: id))
             }
             let restoredIDs = Set(plan.entries.map { $0.intake.id })
