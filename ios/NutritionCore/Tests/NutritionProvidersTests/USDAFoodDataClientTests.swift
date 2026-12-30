@@ -241,29 +241,29 @@ private func drinkReply(unit: String, size: String = "\"servingSize\": 240,") ->
 
 @Test(arguments: ["ml", "ML", " MLT "])
 func millilitreServingIsAVolumeBasis(unit: String) throws {
-    let food = try #require(USDAFoodDataClient.parse(drinkReply(unit: unit)).first)
+    let food = try #require(try USDAFoodDataClient.parse(drinkReply(unit: unit)).first)
     #expect(food.isVolume)
     #expect(food.servingMilliliters == 240)
     #expect(food.servingGrams == nil)
-    #expect(food.nutrientsPer100g["energy"] == .known(45, .kcal))
+    #expect(food.nutrientsPer100g["energyKcal"] == .known(45, .kcal))
 }
 
 @Test(arguments: ["g", "GRM"])
 func gramServingIsAWeightBasis(unit: String) throws {
-    let food = try #require(USDAFoodDataClient.parse(drinkReply(unit: unit)).first)
+    let food = try #require(try USDAFoodDataClient.parse(drinkReply(unit: unit)).first)
     #expect(!food.isVolume)
     #expect(food.servingGrams == 240)
     #expect(food.servingMilliliters == nil)
 }
 
 @Test func volumeUnitWithoutASizeIsStillAVolumeBasis() throws {
-    let food = try #require(USDAFoodDataClient.parse(drinkReply(unit: "ml", size: "")).first)
+    let food = try #require(try USDAFoodDataClient.parse(drinkReply(unit: "ml", size: "")).first)
     #expect(food.isVolume)
     #expect(food.servingMilliliters == nil)
 }
 
 @Test func unknownServingUnitIsReadAsWeightWithNoServing() throws {
-    let food = try #require(USDAFoodDataClient.parse(drinkReply(unit: "cup")).first)
+    let food = try #require(try USDAFoodDataClient.parse(drinkReply(unit: "cup")).first)
     #expect(!food.isVolume)
     #expect(food.servingGrams == nil)
     #expect(food.servingMilliliters == nil)
