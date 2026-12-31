@@ -212,7 +212,8 @@ final class AppServicesEraseTests: XCTestCase {
         let order = ConnectionsPrivacyViewModel.eraseOrder(ConnectionsPrivacyViewModel.EraseStores(
             widgets: WidgetSnapshotEraser(), savedMeals: UserDefaultsSavedMealStore(),
             supplements: UserDefaultsSupplementStackStore(), reminders: reminders,
-            relayConnection: RelayConnectionEraser(store: InMemoryRelayConnectionStore()),
+            relayConnection: RelayConnectionEraser(
+                store: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore()),
             journal: try! SwiftDataJournalStore(url: directory.appendingPathComponent("journal.store")),
             favorites: try! SwiftDataFavoritesStore(url: directory.appendingPathComponent("favorites.store")),
             recipes: try! SwiftDataRecipeStore(url: directory.appendingPathComponent("recipes.store")),
@@ -245,7 +246,8 @@ final class AppServicesEraseTests: XCTestCase {
         let goals = try SwiftDataGoalStore(url: directory.appendingPathComponent("goals.store"))
         let medications = try SwiftDataMedicationStore(url: directory.appendingPathComponent("medications.store"))
 
-        let relay = RelayConnectionEraser(store: InMemoryRelayConnectionStore())
+        let relay = RelayConnectionEraser(
+                store: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
         let stores = AppServices.eraseStores(
             widgets: widgets, savedMeals: savedMeals, supplements: supplements, dailyReminders: daily,
             customReminders: custom, medicationReminders: medicationReminders,
