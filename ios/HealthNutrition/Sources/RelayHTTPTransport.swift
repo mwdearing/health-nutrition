@@ -18,7 +18,7 @@ final class RelayHTTPTransport: IntakeContextTransport {
     private let baseURL: URL
     private let session: URLSession
 
-    init(connection: RelayConnection, configuration: URLSessionConfiguration = Self.configuration()) {
+    init(connection: RelayConnection, configuration: URLSessionConfiguration = RelayHTTPTransport.configuration()) {
         baseURL = connection.baseURL
         session = URLSession(configuration: configuration, delegate: RelayRedirectRefuser(), delegateQueue: nil)
     }
