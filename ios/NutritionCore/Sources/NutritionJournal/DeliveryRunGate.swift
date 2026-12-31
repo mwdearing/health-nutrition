@@ -111,3 +111,26 @@ public actor DeliveryRunGate {
         waiting.remove(at: index).continuation.resume(returning: false)
     }
 }
+
+extension [DeliveryRunGate] {
+    /// Pauses every gate in order, each waiting at most `seconds`. Nil when any of them is still busy, and then
+    /// none is held.
+    public func pauseAll(upTo seconds: TimeInterval) async -> [DeliveryRunGate.PauseHold]? {
+        var holds: [DeliveryRunGate.PauseHold] = []
+        for gate in self {
+            guard let hold = await gate.pause(upTo: seconds) else {
+                await resumeAll(holds)
+                return nil
+            }
+            holds.append(hold)
+        }
+        return holds
+    }
+
+    /// Releases what `pauseAll` returned. Nil releases nothing.
+    public func resumeAll(_ holds: [DeliveryRunGate.PauseHold]?) async {
+        for (gate, hold) in zip(self, holds ?? []) {
+            await gate.resume(hold)
+        }
+    }
+}

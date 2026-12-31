@@ -323,7 +323,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let importWaitSeconds: TimeInterval
     /// The Health delivery worker's run gate. An erase holds it while it runs, so no delivery pass is between its
     /// busy check and its Health write while the stores are emptied (#841). Nil only where no worker runs.
-    private let deliveryGate: DeliveryRunGate?
+    /// The delivery workers' gates, Health first. An erase or a restore holds every one of them.
+    private let deliveryGates: [DeliveryRunGate]
     /// How long an erase waits for a delivery pass that holds the gate; a test shortens it.
     private let deliveryWaitSeconds: TimeInterval
 
@@ -388,10 +389,11 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         importWaitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds,
         importGate: ImportGate = ImportGate(),
         deliveryGate: DeliveryRunGate? = nil,
+        relayDeliveryGate: DeliveryRunGate? = nil,
         deliveryWaitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds
     ) {
         self.importGate = importGate
-        self.deliveryGate = deliveryGate
+        deliveryGates = [deliveryGate, relayDeliveryGate].compactMap { $0 }
         self.deliveryWaitSeconds = deliveryWaitSeconds
         self.store = store
         self.favorites = favorites
@@ -673,8 +675,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         // stores are emptied (#841). A pass still running after the wait is not canceled: the erase touches
         // nothing and offers Retry, as it does for an import.
         let erased: Bool
-        let hold = await deliveryGate?.pause(upTo: deliveryWaitSeconds)
-        if deliveryGate == nil || hold != nil {
+        let holds = await deliveryGates.pauseAll(upTo: deliveryWaitSeconds)
+        if holds != nil {
             erased = await eraseHoldingDelivery()
         } else {
             errorMessage = Self.eraseNothingErasedMessage
@@ -683,8 +685,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             erased = false
         }
         // On every exit, the timeout included. A pause that timed out has no hold, so this releases nothing then,
-        // and it can only ever release this erase's own hold.
-        await deliveryGate?.resume(hold)
+        // and it can only ever release this erase's own holds.
+        await deliveryGates.resumeAll(holds)
         return erased
     }
 
@@ -957,7 +959,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         // wait on a signal nothing was ever going to send. A detached task needs no actor to begin, and its
         // `defer` opens the gate from a background thread as soon as the store writes are done.
         let goals = self.goals
-        let deliveryGate = self.deliveryGate
+        let deliveryGates = self.deliveryGates
         let deliveryWaitSeconds = self.deliveryWaitSeconds
         let restore = Task.detached(priority: .userInitiated) { () -> ImportOutcome in
             // The gate is opened from the background, and not from the task below: the erase waits on it from
@@ -966,8 +968,9 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             // The restore holds the Health delivery gate while it writes, as the erase does (#982), so no pass is
             // between its busy check and its Health write while the journal is filled. A pass still running after
             // the wait is not canceled: nothing is imported, and the screen says so.
-            let hold = await deliveryGate?.pause(upTo: deliveryWaitSeconds)
-            if deliveryGate != nil, hold == nil { return .failed(.healthDeliveryBusy) }
+            guard let holds = await deliveryGates.pauseAll(upTo: deliveryWaitSeconds) else {
+                return .failed(.healthDeliveryBusy)
+            }
             let outcome: ImportOutcome
             do {
                 outcome = .imported(
@@ -979,8 +982,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             } catch {
                 outcome = .failed(.other)
             }
-            // On every path past the wait; only this restore's own hold is released.
-            await deliveryGate?.resume(hold)
+            // On every path past the wait; only this restore's own holds are released.
+            await deliveryGates.resumeAll(holds)
             return outcome
         }
         Task { [weak self] in

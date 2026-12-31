@@ -154,6 +154,26 @@ final class ConnectionsPrivacyEraseTests: XCTestCase {
         await gate.leave()
     }
 
+    /// A relay run still going after the wait stops the erase, and the Health gate is released again.
+    func testEraseGivesUpWhileARelayRunHoldsItsGate() async {
+        let health = DeliveryRunGate()
+        let relay = DeliveryRunGate()
+        let eraser = RecordingEraser()
+        let model = ConnectionsPrivacyViewModel(
+            goals: InMemoryGoalStore(), store: EraseStubStore(), favorites: EraseStubFavorites(), erasers: [eraser],
+            deliveryGate: health, relayDeliveryGate: relay, deliveryWaitSeconds: 0.05)
+        await relay.enter()
+
+        let erased = await model.eraseAllData()
+
+        XCTAssertFalse(erased)
+        XCTAssertEqual(eraser.eraseCount, 0, "nothing is erased")
+        let free = await health.pause(upTo: 0.5)
+        XCTAssertNotNil(free, "the Health gate was released")
+        await health.resume(free)
+        await relay.leave()
+    }
+
     /// A pass that arrives while the erase runs cannot start until the erase is done.
     func testAPassCannotStartWhileTheEraseHoldsTheGate() async {
         let gate = DeliveryRunGate()

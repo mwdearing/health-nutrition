@@ -201,7 +201,7 @@ public struct RelayDeliveryWorker: Sendable {
 
     private let store: any RelayDeliveryStore
     /// Shared by every copy of this worker, so two calls to `runOnce` never overlap.
-    private let gate = DeliveryRunGate()
+    private let gate: DeliveryRunGate
     /// How a batch reaches the receiver. Injected: this module holds no session, no URL and no client.
     private let transport: any IntakeContextTransport
     /// Builds the canonical bytes and the three digests the receiver recomputes.
@@ -224,6 +224,7 @@ public struct RelayDeliveryWorker: Sendable {
         transport: any IntakeContextTransport,
         encoder: IntakeContextEncoder,
         token: @escaping RelayTokenProvider,
+        gate: DeliveryRunGate,
         projections: any RelayLinkProjectionQueue = RelayLinkProjectionQueueNone(),
         links: @escaping RelayLinkProvider = { _, _ in [] },
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
@@ -237,6 +238,7 @@ public struct RelayDeliveryWorker: Sendable {
         self.projections = projections
         self.links = links
         self.tombstones = tombstones
+        self.gate = gate
     }
 
     /// Processes every due `.relay` operation once and reports what each one did.
