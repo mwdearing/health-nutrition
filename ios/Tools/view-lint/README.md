@@ -2,7 +2,8 @@
 
 A SwiftSyntax version of two rules of `scripts/lint_swift_sources.py`: `unlabeled-image` and `fixed-font-size`. It reads
 a real Swift syntax tree, so `#if` blocks, nested closures and call chains are structure rather than text to guess at
-(#68). The Python lint stays the gate; this tool is an experiment that has to match it before anything depends on it.
+(#68). The Python lint stays. The `view-lint` job in `swift-lint.yml` also runs this tool over
+the app and `NutritionUI` sources, so a finding from either one fails the run.
 
 ## Build and run
 
@@ -15,8 +16,8 @@ swift build -c release            # about 6 minutes the first time (it builds sw
 It prints `path:line: rule: message` for each finding and exits 1 when there is one. `VIEW_LINT_DUMP=1` also prints
 each file's syntax tree. It needs a Swift 6 toolchain and no Xcode, so it builds on Linux.
 
-The tool checks every file it is given. Path scoping (which folders the rules apply to) and the `// lint-allow:`
-comment are the Python script's job and are not repeated here.
+The tool checks every file it is given. Path scoping (which folders the rules apply to) is left to the caller. A
+trailing `// lint-allow: <rule>` comment silences a finding on its line, as in the Python lint.
 
 ## Comparing it with the text lint
 
@@ -42,7 +43,8 @@ On the 89 trees the text lint's tests build, the two agree on 79. The 10 that di
 - None is a difference on valid Swift in that corpus. Shapes raised in review agree too: a label whose only `Text` is
   inside an `#if` without `#else` is a finding; an `#if ... #else` whose arms each hold a `Text` is not; and an image
   and its `Text` inside the same `#if DEBUG` block is not, because only the configurations that compile the image count.
-  Conditional compilation is where the two still differ, which is why the Python lint stays the gate. Known
+  Conditional compilation is where the two still differ; where they do, this tool is the stricter one, and
+  `lint-allow` silences a case it gets wrong. Known
   differences on valid Swift, found by probing past the corpus:
   - A `Text` hidden by an `#if` arm that no build compiling the image uses (the tool treats any hiding arm as hiding).
   - A `Label` whose only `Text` sits inside an `#if` without `#else`, next to an unconditional `Image`: the tool reports
