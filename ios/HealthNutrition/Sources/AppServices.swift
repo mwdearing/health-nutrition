@@ -183,12 +183,15 @@ final class AppServices {
                 widgets: widgetSnapshotEraser, savedMeals: savedMealStore, supplements: supplementSchedules,
                 dailyReminders: reminderEraser, customReminders: customReminderEraser,
                 medicationReminders: medicationReminderEraser,
-                relayConnection: RelayConnectionEraser(store: relayConnectionStore),
+                relayConnection: RelayConnectionEraser(
+                    store: relayConnectionStore, consent: UserDefaultsRelayConsentStore()),
                 journal: journalStore, favorites: favoritesStore, recipes: recipeStore, goals: goalStore,
                 medications: medicationStore))
         // One gate for the Health delivery worker and Erase all data: the erase holds it while it runs, so no
         // delivery pass is between its busy check and its Health write while the stores are emptied (#841).
         let healthKitDeliveryGate = DeliveryRunGate()
+        // The relay worker, when it is registered, takes this gate, so an erase also stops a relay run.
+        let relayDeliveryGate = DeliveryRunGate()
         connections = ConnectionsPrivacyViewModel(goals: goalStore,
             store: journalStore, favorites: favoritesStore, savedMeals: savedMealStore, medications: medicationStore,
             appVersion: Self.appVersion,
@@ -224,7 +227,7 @@ final class AppServices {
                 if !confirmed, !names.contains("medication reminders") { names.append("medication reminders") }
                 return names
             },
-            deliveryGate: healthKitDeliveryGate)
+            deliveryGate: healthKitDeliveryGate, relayDeliveryGate: relayDeliveryGate)
         let openFoodFacts = OpenFoodFactsProductLookup(
             client: OpenFoodFactsClient(appVersion: Self.appVersion))
         barcodeLookup = Self.makeBarcodeLookup(community: community, account: account)

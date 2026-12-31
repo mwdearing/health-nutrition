@@ -71,12 +71,52 @@ final class RelayConnectionTests: XCTestCase {
         }
     }
 
+    func testADeliveryNeedsBothTheConnectionAndConsent() throws {
+        let store = InMemoryRelayConnectionStore()
+        let consent = InMemoryRelayConsentStore()
+        let link = RelayLink(connections: store, consent: consent)
+        try store.save(connection())
+        XCTAssertNil(try link.activeConnection(), "a stored item alone, as after a reinstall, stays off")
+        XCTAssertNotNil(try store.load(), "and is not removed")
+
+        try link.connect(connection())
+        XCTAssertEqual(try link.activeConnection(), try connection())
+
+        try link.disconnect()
+        XCTAssertFalse(consent.isGranted)
+        XCTAssertNil(try store.load())
+    }
+
+    func testAFailedStoreLeavesDeliveryOff() throws {
+        let consent = InMemoryRelayConsentStore(granted: true)
+        let link = RelayLink(connections: FailingRelayConnectionStore(), consent: consent)
+
+        XCTAssertThrowsError(try link.connect(connection()))
+        XCTAssertFalse(consent.isGranted)
+        consent.grant()
+        XCTAssertThrowsError(try link.disconnect())
+        XCTAssertFalse(consent.isGranted)
+    }
+
+    func testConsentIsKeptUnderItsOwnDefaultsKey() throws {
+        let suite = "relay-consent-tests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let consent = UserDefaultsRelayConsentStore(defaults: defaults)
+        XCTAssertFalse(consent.isGranted)
+        consent.grant()
+        XCTAssertTrue(defaults.bool(forKey: "relay.consentGranted"))
+        consent.revoke()
+        XCTAssertNil(defaults.object(forKey: "relay.consentGranted"))
+    }
+
     func testEraseRemovesTheConnection() throws {
         let store = InMemoryRelayConnectionStore()
         try store.save(connection())
         XCTAssertNotNil(try store.load())
 
-        try RelayConnectionEraser(store: store).eraseAll()
+        try RelayConnectionEraser(store: store, consent: InMemoryRelayConsentStore(granted: true)).eraseAll()
 
         XCTAssertNil(try store.load())
     }
@@ -96,4 +136,10 @@ final class RelayConnectionTests: XCTestCase {
         XCTAssertThrowsError(try Store.validateDeleteStatus(errSecInteractionNotAllowed))
     }
 #endif
+}
+
+private struct FailingRelayConnectionStore: RelayConnectionStore {
+    func load() throws -> RelayConnection? { throw RelayConnectionError.storage }
+    func save(_ connection: RelayConnection) throws { throw RelayConnectionError.storage }
+    func clear() throws { throw RelayConnectionError.storage }
 }

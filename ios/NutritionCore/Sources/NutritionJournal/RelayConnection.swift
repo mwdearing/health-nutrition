@@ -170,16 +170,83 @@ public struct KeychainRelayConnectionStore: RelayConnectionStore {
 }
 #endif
 
+/// The person's yes to delivering to the relay. It is kept in the app's defaults, apart from the Keychain item:
+/// deleting the app removes it and leaves the item, so a reinstall stays off.
+public protocol RelayConsentStore: Sendable {
+    var isGranted: Bool { get }
+    func grant()
+    func revoke()
+}
+
+/// Keeps consent in memory, for tests and previews.
+public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var granted: Bool
+
+    public init(granted: Bool = false) {
+        self.granted = granted
+    }
+
+    public var isGranted: Bool { lock.withLock { granted } }
+    public func grant() { lock.withLock { granted = true } }
+    public func revoke() { lock.withLock { granted = false } }
+}
+
+/// Consent in a defaults domain, under one key.
+public final class UserDefaultsRelayConsentStore: RelayConsentStore, @unchecked Sendable {
+    static let key = "relay.consentGranted"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var isGranted: Bool { defaults.bool(forKey: Self.key) }
+    public func grant() { defaults.set(true, forKey: Self.key) }
+    public func revoke() { defaults.removeObject(forKey: Self.key) }
+}
+
+/// The relay connection together with the consent to use it. Delivery is allowed only when both exist.
+public struct RelayLink: Sendable {
+    private let connections: any RelayConnectionStore
+    private let consent: any RelayConsentStore
+
+    public init(connections: any RelayConnectionStore, consent: any RelayConsentStore) {
+        self.connections = connections
+        self.consent = consent
+    }
+
+    /// The connection to deliver with, or nil. Without consent the stored item is neither read nor removed:
+    /// defaults can be unreadable before the first unlock, and removing it then would lose a valid connection.
+    public func activeConnection() throws -> RelayConnection? {
+        guard consent.isGranted else { return nil }
+        return try connections.load()
+    }
+
+    /// Consent is given last, so a failed save leaves delivery off.
+    public func connect(_ connection: RelayConnection) throws {
+        consent.revoke()
+        try connections.save(connection)
+        consent.grant()
+    }
+
+    /// Consent goes first, so delivery stays off even when the item cannot be removed.
+    public func disconnect() throws {
+        consent.revoke()
+        try connections.clear()
+    }
+}
+
 /// Erase all data's eraser for the relay connection.
 public final class RelayConnectionEraser: JournalErasing {
     public let erasureName = "relay connection"
-    private let store: any RelayConnectionStore
+    private let link: RelayLink
 
-    public init(store: any RelayConnectionStore) {
-        self.store = store
+    public init(store: any RelayConnectionStore, consent: any RelayConsentStore) {
+        link = RelayLink(connections: store, consent: consent)
     }
 
     public func eraseAll() throws {
-        try store.clear()
+        try link.disconnect()
     }
 }
