@@ -1,0 +1,171 @@
+import Foundation
+import XCTest
+@testable import NutritionJournal
+@testable import NutritionUI
+
+@MainActor
+final class RelayConnectionViewModelTests: XCTestCase {
+    private let token = "hri_" + String(repeating: "a", count: 43)
+    private let address = "https://receiver.example"
+
+    private final class FailingStore: RelayConnectionStore, @unchecked Sendable {
+        let inner = InMemoryRelayConnectionStore()
+        var failsLoad = false
+        var failsSave = false
+        var failsClear = false
+
+        func load() throws -> RelayConnection? {
+            if failsLoad { throw RelayConnectionError.storage }
+            return try inner.load()
+        }
+        func save(_ connection: RelayConnection) throws {
+            if failsSave { throw RelayConnectionError.storage }
+            try inner.save(connection)
+        }
+        func clear() throws {
+            if failsClear { throw RelayConnectionError.storage }
+            try inner.clear()
+        }
+    }
+
+    private func makeModel(
+        store: FailingStore, consent: InMemoryRelayConsentStore, gate: DeliveryRunGate = DeliveryRunGate(),
+        pauseReason: @escaping () -> RelayNegotiation.PauseReason? = { nil }
+    ) -> RelayConnectionViewModel {
+        let model = RelayConnectionViewModel(
+            link: RelayLink(connections: store, consent: consent), gate: gate, waitSeconds: 0.05,
+            pauseReason: pauseReason)
+        model.addressInput = address
+        model.tokenInput = token
+        return model
+    }
+
+    func testConnectSavesGivesConsentAndClearsTheToken() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+
+        await model.connect()
+
+        XCTAssertEqual(model.state, .connected)
+        XCTAssertEqual(model.statusMessage, "Connected.")
+        XCTAssertTrue(consent.isGranted)
+        XCTAssertEqual(model.tokenInput, "")
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func testBadInputIsRefusedWithoutEchoingIt() async {
+        let store = FailingStore()
+        let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
+
+        model.tokenInput = "nope"
+        await model.connect()
+        XCTAssertEqual(model.errorMessage, "That is not a receiver token. Copy the whole token and try again.")
+
+        model.tokenInput = token
+        model.addressInput = "http://receiver.example"
+        await model.connect()
+        XCTAssertEqual(model.errorMessage, "Enter the receiver's address. It has to start with https://.")
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertNil(try store.inner.load())
+    }
+
+    func testARunStillSendingLeavesEverythingAsItWas() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let gate = DeliveryRunGate()
+        let model = makeModel(store: store, consent: consent, gate: gate)
+        await gate.enter()
+
+        await model.connect()
+
+        XCTAssertEqual(model.errorMessage, "Data is being sent right now, so nothing was changed. Try again.")
+        XCTAssertFalse(consent.isGranted)
+        XCTAssertNil(try store.inner.load())
+        XCTAssertEqual(model.tokenInput, token, "kept, so the person can try again")
+        await gate.leave()
+    }
+
+    func testAnEraseInProgressRefusesAConnect() async {
+        let store = FailingStore()
+        let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
+        model.isBusy = { true }
+
+        await model.connect()
+
+        XCTAssertEqual(model.errorMessage, "Your data is being erased or restored. Try again when that finishes.")
+        XCTAssertNil(try store.inner.load())
+    }
+
+    func testAFailedSaveSaysSendingIsOff() async {
+        let store = FailingStore()
+        store.failsSave = true
+        let consent = InMemoryRelayConsentStore(granted: true)
+        let model = makeModel(store: store, consent: consent)
+
+        await model.connect()
+
+        XCTAssertEqual(model.errorMessage, "The connection could not be saved. Sending is off.")
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertFalse(consent.isGranted)
+    }
+
+    func testAFailedRemovalKeepsDisconnectOnOffer() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+        await model.connect()
+        store.failsClear = true
+
+        await model.disconnect()
+
+        XCTAssertEqual(model.errorMessage, "Sending is off, but the token is still on this phone. Try again.")
+        XCTAssertTrue(model.tokenMayRemain)
+        XCTAssertFalse(consent.isGranted)
+
+        store.failsClear = false
+        await model.disconnect()
+        XCTAssertFalse(model.tokenMayRemain)
+        XCTAssertNil(model.errorMessage)
+        XCTAssertNil(try store.inner.load())
+    }
+
+    func testAnUnreadableConnectionIsNotShownAsNotConnected() {
+        let store = FailingStore()
+        store.failsLoad = true
+        let model = makeModel(store: store, consent: InMemoryRelayConsentStore(granted: true))
+
+        model.refresh()
+
+        XCTAssertEqual(model.state, .unreadable)
+        XCTAssertEqual(model.statusMessage, "The saved connection can't be read right now. Try again.")
+    }
+
+    func testEveryPauseReasonHasItsOwnSentence() async {
+        let expected: [(RelayNegotiation.PauseReason, String)] = [
+            (.tokenRejected, "Paused. The receiver refused the token. Enter a new one."),
+            (.routesOff,
+             "Paused. The receiver is not accepting meal data. Check the address and the receiver's settings."),
+            (.otherContract(schema: "other"), "Paused. The receiver uses a different data format."),
+            (.unsupportedVersion(supported: []), "Paused. The receiver does not accept this app's data version."),
+            (.missingFeatures(["upsert"]), "Paused. The receiver is missing something this app needs."),
+        ]
+        for (reason, sentence) in expected {
+            let model = makeModel(
+                store: FailingStore(), consent: InMemoryRelayConsentStore(), pauseReason: { reason })
+            await model.connect()
+            XCTAssertEqual(model.state, .paused(reason))
+            XCTAssertEqual(model.statusMessage, sentence)
+        }
+    }
+
+    func testResetClearsWhatWasTyped() {
+        let model = makeModel(store: FailingStore(), consent: InMemoryRelayConsentStore())
+
+        model.reset()
+
+        XCTAssertEqual(model.addressInput, "")
+        XCTAssertEqual(model.tokenInput, "")
+        XCTAssertEqual(model.state, .notConnected)
+    }
+}

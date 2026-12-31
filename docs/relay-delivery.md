@@ -292,3 +292,9 @@ operation refused for size keeping the snapshot it was sent, and delivery off â€
 destination sends nothing at all, and does not even ask the receiver for its capabilities.
 
 Swift tests run in macOS CI; the acceptance for this package is static.
+
+## The connection model
+
+`RelayConnectionViewModel` connects, reports status and disconnects. No screen shows it and it sends nothing.
+Connect and Disconnect hold the relay gate, so no run is using the stored connection while it changes. If a run
+is still going after the wait, or Erase all data or a restore is running, nothing is changed.
