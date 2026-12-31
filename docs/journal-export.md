@@ -358,3 +358,7 @@ The gear on every tab opens `AppSettingsView`. **Settings > Your data** contains
   from its own bundle, handing that real value to `ConnectionsPrivacyViewModel`, so an export states the
   shipping version. The `0.0.0-development` default on the view model is only what a test gets when it
   does not pass one.
+
+## Unreadable recipe versions
+
+A stored recipe version that cannot be read is left out of the file. The export still succeeds, and the screen says how many versions are not in it.

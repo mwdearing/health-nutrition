@@ -150,6 +150,13 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     public static let partialRestoreWarningMessage =
         "The restore was incomplete; journal entries or saved meals may already be present. Check your journal and saved meals before importing this file again."
 
+    /// Shown after an export that had to leave out stored recipe versions it could not read. `count` is above zero.
+    public static func unreadableRecipesExportMessage(_ count: Int) -> String {
+        count == 1
+            ? "Exported, but 1 recipe version could not be read and is not in this file."
+            : "Exported, but \(count) recipe versions could not be read and are not in this file."
+    }
+
     public static let eraseButtonTitle = "Erase all data"
     /// The confirmation the button is guarded by. It names what goes and says the erase cannot be undone.
     public static let eraseConfirmationMessage =
@@ -324,9 +331,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let remindersStillPending: () async -> [String]
     /// How long an erase waits for a running import; a test shortens it so the timeout path runs quickly.
     private let importWaitSeconds: TimeInterval
-    /// The Health delivery worker's run gate. An erase holds it while it runs, so no delivery pass is between its
-    /// busy check and its Health write while the stores are emptied (#841). Nil only where no worker runs.
-    /// The delivery workers' gates, Health first. An erase or a restore holds every one of them.
+    /// The delivery workers' run gates, Health first. An erase or a restore holds every one of them, so no delivery
+    /// pass is between its busy check and its write while the stores are changed (#841). Empty where no worker runs.
     private let deliveryGates: [DeliveryRunGate]
     /// How long an erase waits for a delivery pass that holds the gate; a test shortens it.
     private let deliveryWaitSeconds: TimeInterval
@@ -627,7 +633,10 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             exportFileName = name
             entryCount = document.intakes.count
             exportState = .ready
-            errorMessage = nil
+            // The store counted these rows while the file was built. The export still stands: refusing it for one
+            // damaged row would leave the person with no backup at all.
+            let unreadable = (try? recipes?.list().skippedCount) ?? 0
+            errorMessage = unreadable > 0 ? Self.unreadableRecipesExportMessage(unreadable) : nil
             return true
         } catch {
             // The export this screen holds is no longer offered, so its file goes with it rather than being
