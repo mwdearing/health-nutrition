@@ -66,7 +66,7 @@ second request, not a second decision, so the tail is filtered through the head'
 ### What stops the whole run
 | From | Why |
 |---|---|
-| 401 | every later batch carries the same token to the same receiver, so delivery pauses and one cause is reported rather than one refusal per batch |
+| 401, 403 | every later batch carries the same token to the same receiver, so delivery pauses and one cause is reported rather than one refusal per batch |
 | 429 | the receiver asked this producer to send less; the remaining batches are more of exactly that, and a split would not help since the limit is on traffic rather than size |
 
 In both cases the operations already sent are reported as they were, and the ones the run never reached are
@@ -117,8 +117,8 @@ HealthRelay connection that will read them back.
 | Status | What happens |
 |---|---|
 | 200 | the per-operation results above |
-| 400, 403 | permanent for the operations of that batch: the payload or the producer binding is refused, so the same bytes are refused again. The receiver's `error` code is the stored reason |
-| 401 | **the run stops and delivery pauses** (`tokenRejected`). Every later batch would be refused the same way. Nothing is parked or recorded, and what the request recorded is released, so a new token sends the same operations on a later run. The operations the run never reached are reported as `notAttempted`, and a 401 on the **head of a split** stops the split there too |
+| 400 | permanent for the operations of that batch: the payload is refused, so the same bytes are refused again. The receiver's `error` code is the stored reason |
+| 401, 403 | **the run stops and delivery pauses** (`tokenRejected`). The token is unknown, the wrong kind or another producer's. Every later batch would be refused the same way. Nothing is parked or recorded, and what the request recorded is released, so a new token sends the same operations on a later run. The operations the run never reached are reported as `notAttempted`, and a refusal on the **head of a split** stops the split there too |
 | 413 | the batch is **split and each half retried, recursively**, keeping the order the operations were read in and filtering the tail through the head's results. How large one operation is on its own is not knowable here — one with a long link snapshot may need to travel alone while a bare facts-only one would have fitted — so only a **single** operation still refused is the payload being too large, and only that is parked. Parking whatever survived one halving would refuse operations that were perfectly sendable |
 | 429 | **stops the run**, with or without `Retry-After`. A stated wait is honored as given; without one, the **per-operation backoff ladder** decides, so a repeatedly throttled producer waits longer each time rather than holding at one minute |
 | 5xx, and transport errors | retried on the backoff. A thrown transport error means nothing arrived, so there is no status to read and the same bytes are worth sending again |

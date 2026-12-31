@@ -1024,11 +1024,12 @@ public struct RelayDeliveryWorker: Sendable {
             let delivered = await apply(response, to: ready, now: now)
             return RelayBatchResult(
                 deliveries: prepared.deliveries + delivered, stopsTheRun: false)
-        case 401:
-            // The token is refused, and every later batch would be refused the same way, so the run stops.
+        case 401, 403:
+            // The token is refused (401), or it is the wrong kind or another producer's (403), and every later
+            // batch would be refused the same way, so the run stops.
             // **Delivery pauses; nothing is parked or recorded.** The operations are sound, and a new token
-            // sends them on a later run, as for a 401 on the capabilities read. The receiver refused before
-            // reading the body, so what this request recorded is released, as for a 429.
+            // sends them on a later run, as for a refusal of the capabilities read. The receiver refuses
+            // before storing anything, so what this request recorded is released, as for a 429.
             release(prepared)
             let paused = ready.map {
                 RelayDelivery(
@@ -1118,9 +1119,9 @@ public struct RelayDeliveryWorker: Sendable {
                 refused: "the receiver refused this operation's payload as too large")
             return RelayBatchResult(
                 deliveries: prepared.deliveries + tooLarge.deliveries, stopsTheRun: false)
-        case 400, 403:
-            // Permanent for these operations: the payload or the producer binding is refused, and the same
-            // bytes are refused again on every attempt.
+        case 400:
+            // Permanent for these operations: the payload is refused, and the same bytes are refused again
+            // on every attempt.
             let refused = await result(
                 of: ready, now: now, stopsTheRun: false,
                 refused: Self.errorText(in: response.body) ?? "the receiver refused the batch")

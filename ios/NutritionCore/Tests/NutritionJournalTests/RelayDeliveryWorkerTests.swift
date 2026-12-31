@@ -623,9 +623,9 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertTrue(try pendingRelay(store).isEmpty, "the operation was delivered")
     }
 
-    /// A 403 and a 400 are permanent for the operations of that batch: the payload or the producer binding
-    /// is refused, so the same bytes are refused on every attempt.
-    func testA403IsPermanentForThoseOperations() async throws {
+    /// A 403 is about the token or its producer, so it pauses like a 401. A 400 is permanent for the operations of
+    /// that batch: the same bytes are refused on every attempt.
+    func testA403PausesAndParksNothing() async throws {
         let (store, transport, worker) = try makeWorker()
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
         transport.answer(.init(
@@ -633,11 +633,11 @@ final class RelayDeliveryWorkerTests: XCTestCase {
 
         let outcomes = await worker.runOnce(now: when)
 
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("a refused producer binding is permanent, got \(outcomes)")
+        guard case .paused(let operationID, .tokenRejected) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("a token for another producer is a connection fault, got \(outcomes)")
         }
-        XCTAssertEqual(reason, "producer_mismatch", "the receiver's own error code is the reason")
-        XCTAssertEqual(try projectionState(store, intakeID: intakeID), .needsAttention)
+        XCTAssertNil(try store.suspensionReason(operationID: operationID), "nothing is parked")
+        XCTAssertNil(try store.recordedLinks(operationID: operationID), "nothing sent is kept")
     }
 
     func testA400IsPermanentForThoseOperations() async throws {
