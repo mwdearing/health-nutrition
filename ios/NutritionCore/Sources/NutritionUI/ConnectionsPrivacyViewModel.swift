@@ -150,6 +150,13 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     public static let partialRestoreWarningMessage =
         "The restore was incomplete; journal entries or saved meals may already be present. Check your journal and saved meals before importing this file again."
 
+    /// Shown after an export that had to leave out stored recipe versions it could not read. `count` is above zero.
+    public static func unreadableRecipesExportMessage(_ count: Int) -> String {
+        count == 1
+            ? "Exported, but 1 recipe version could not be read and is not in this file."
+            : "Exported, but \(count) recipe versions could not be read and are not in this file."
+    }
+
     public static let eraseButtonTitle = "Erase all data"
     /// The confirmation the button is guarded by. It names what goes and says the erase cannot be undone.
     public static let eraseConfirmationMessage =
@@ -303,6 +310,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     /// Where an export reads the medication log (medications and doses) and an import restores it, add-only; nil
     /// leaves it out of both.
     private let medications: MedicationStore?
+    private let recipes: RecipeStore?
     /// Where an export reads goals and an import writes them. Required, so no caller can leave them out silently.
     private let goals: GoalStore
     private let appVersion: String
@@ -323,9 +331,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let remindersStillPending: () async -> [String]
     /// How long an erase waits for a running import; a test shortens it so the timeout path runs quickly.
     private let importWaitSeconds: TimeInterval
-    /// The Health delivery worker's run gate. An erase holds it while it runs, so no delivery pass is between its
-    /// busy check and its Health write while the stores are emptied (#841). Nil only where no worker runs.
-    /// The delivery workers' gates, Health first. An erase or a restore holds every one of them.
+    /// The delivery workers' run gates, Health first. An erase or a restore holds every one of them, so no delivery
+    /// pass is between its busy check and its write while the stores are changed (#841). Empty where no worker runs.
     private let deliveryGates: [DeliveryRunGate]
     /// How long an erase waits for a delivery pass that holds the gate; a test shortens it.
     private let deliveryWaitSeconds: TimeInterval
@@ -378,7 +385,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     public init(
         goals: GoalStore,
         store: JournalStore, favorites: FavoritesStore? = nil, savedMeals: JournalSavedMealsStore? = nil,
-        medications: MedicationStore? = nil,
+        medications: MedicationStore? = nil, recipes: RecipeStore? = nil,
         appVersion: String = ConnectionsPrivacyViewModel.defaultAppVersion,
         writer: @escaping ConnectionsPrivacyExportWriter = ConnectionsPrivacyViewModel.writeExport,
         erasers: [JournalErasing] = [],
@@ -402,6 +409,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         self.favorites = favorites
         self.savedMeals = savedMeals
         self.medications = medications
+        self.recipes = recipes
         self.goals = goals
         self.appVersion = appVersion
         self.writer = writer
@@ -611,7 +619,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         do {
             let document = try JournalExporter.makeExport(
                 store: store, favorites: favorites, savedMeals: savedMeals, goals: goals, medications: medications,
-                appVersion: appVersion, exportedAt: now)
+                recipes: recipes, appVersion: appVersion, exportedAt: now)
             let data = try JournalExporter.encode(document)
             let name = JournalExporter.fileName(exportedAt: now)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -625,7 +633,10 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             exportFileName = name
             entryCount = document.intakes.count
             exportState = .ready
-            errorMessage = nil
+            // The store counted these rows while the file was built. The export still stands: refusing it for one
+            // damaged row would leave the person with no backup at all.
+            let unreadable = (try? recipes?.list().skippedCount) ?? 0
+            errorMessage = unreadable > 0 ? Self.unreadableRecipesExportMessage(unreadable) : nil
             return true
         } catch {
             // The export this screen holds is no longer offered, so its file goes with it rather than being
@@ -964,6 +975,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         // wait on a signal nothing was ever going to send. A detached task needs no actor to begin, and its
         // `defer` opens the gate from a background thread as soon as the store writes are done.
         let goals = self.goals
+        let recipes = self.recipes
         let deliveryGates = self.deliveryGates
         let deliveryWaitSeconds = self.deliveryWaitSeconds
         let restore = Task.detached(priority: .userInitiated) { () -> ImportOutcome in
@@ -981,7 +993,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
                 outcome = .imported(
                     try JournalImporter.importExport(
                         data, into: store, favorites: favorites, savedMeals: savedMeals, goals: goals,
-                        medications: medications))
+                        medications: medications, recipes: recipes))
             } catch let error as JournalImportError {
                 outcome = .failed(.refused(error))
             } catch {
@@ -1161,10 +1173,11 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             : summary.medications == 1 ? ", 1 medication" : ", \(count(summary.medications)) medications"
         let doses = summary.medicationDoses == 0 ? ""
             : summary.medicationDoses == 1 ? ", 1 dose" : ", \(count(summary.medicationDoses)) doses"
+        let recipes = summary.recipes == 0 ? "" : summary.recipes == 1 ? ", 1 recipe" : ", \(count(summary.recipes)) recipes"
         let kept = summary.keptOutOfLibrary == 0 ? ""
             : summary.keptOutOfLibrary == 1 ? ", 1 entry kept out of Library > Products"
             : ", \(count(summary.keptOutOfLibrary)) entries kept out of Library > Products"
-        return "Imported \(entries)\(deleted)\(favorites)\(savedMeals)\(goals)\(medications)\(doses)\(kept)."
+        return "Imported \(entries)\(deleted)\(favorites)\(savedMeals)\(goals)\(medications)\(doses)\(recipes)\(kept)."
     }
 
     public static func importFailureText(for error: JournalImportError) -> String {

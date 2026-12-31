@@ -88,6 +88,7 @@ final class JournalImportStrictShapeTests: XCTestCase {
         if version < 9 {
             root.removeValue(forKey: "medications")
             root.removeValue(forKey: "medication_doses")
+            root.removeValue(forKey: "recipes")
         }
         // Saved meals are a version 4 field, so an earlier document has no such key.
         if version < 4 { root.removeValue(forKey: "saved_meals") }

@@ -2,7 +2,7 @@ import Foundation
 import NutritionDomain
 
 /// One recipe in the journal export (#746): every stored version, oldest first. Amounts are exact decimal text.
-/// Nothing writes these into a document yet; the schema version that carries them comes with the restore.
+/// Carried from schema version 11.
 public struct JournalExportRecipe: Sendable, Hashable, Codable {
     public var recipeID: String
     public var versions: [JournalExportRecipeVersion]
