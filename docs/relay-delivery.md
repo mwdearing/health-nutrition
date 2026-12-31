@@ -66,7 +66,7 @@ second request, not a second decision, so the tail is filtered through the head'
 ### What stops the whole run
 | From | Why |
 |---|---|
-| 401 | every later batch carries the same token to the same receiver, so one cause is reported rather than one refusal per batch |
+| 401, 403 | every later batch carries the same token to the same receiver, so delivery pauses and one cause is reported rather than one refusal per batch |
 | 429 | the receiver asked this producer to send less; the remaining batches are more of exactly that, and a split would not help since the limit is on traffic rather than size |
 
 In both cases the operations already sent are reported as they were, and the ones the run never reached are
@@ -106,7 +106,7 @@ One result per operation comes back in the 200, and the receiver's seven results
 A conflict and a permanent failure are parked rather than retried because no number of retries settles
 them: both sides are durable records of the same facts. A scheduler that retried either would fail on a
 timer forever and hide the disagreement behind a queue that never drains. The reason is **stored** with
-the suspension and read back on every later run and after every relaunch, so a rejected token and a domain
+the suspension and read back on every later run and after every relaunch, so a refused payload and a domain
 conflict are never reported as the same thing.
 
 **The accepted revision and the server cursor are reported, not written.** They are the receiver's own
@@ -117,8 +117,8 @@ HealthRelay connection that will read them back.
 | Status | What happens |
 |---|---|
 | 200 | the per-operation results above |
-| 400, 403 | permanent for the operations of that batch: the payload or the producer binding is refused, so the same bytes are refused again. The receiver's `error` code is the stored reason |
-| 401 | **the run stops.** Retrying cannot mint a new token and every later batch would be refused the same way, so one cause is reported instead of one refusal per batch. The operations sent so far are parked with a token reason and no retry until re-armed; the operations the run never reached are reported as `notAttempted`. A 401 on the **head of a split** stops the split there too: the tail shares the refused credential, so sending it would be one more refusal for the same reason and would park those operations against a token already known to be bad |
+| 400 | permanent for the operations of that batch: the payload is refused, so the same bytes are refused again. The receiver's `error` code is the stored reason |
+| 401, 403 | **the run stops and delivery pauses** (`tokenRejected`). The token is unknown, the wrong kind or another producer's. Every later batch would be refused the same way. Nothing is parked or recorded, and what the request recorded is released, so a new token sends the same operations on a later run. The operations the run never reached are reported as `notAttempted`, and a refusal on the **head of a split** stops the split there too |
 | 413 | the batch is **split and each half retried, recursively**, keeping the order the operations were read in and filtering the tail through the head's results. How large one operation is on its own is not knowable here — one with a long link snapshot may need to travel alone while a bare facts-only one would have fitted — so only a **single** operation still refused is the payload being too large, and only that is parked. Parking whatever survived one halving would refuse operations that were perfectly sendable |
 | 429 | **stops the run**, with or without `Retry-After`. A stated wait is honored as given; without one, the **per-operation backoff ladder** decides, so a repeatedly throttled producer waits longer each time rather than holding at one minute |
 | 5xx, and transport errors | retried on the backoff. A thrown transport error means nothing arrived, so there is no status to read and the same bytes are worth sending again |
@@ -149,22 +149,25 @@ not change mailbox delivery.
 A capabilities read that fails sends nothing and reschedules every operation: a guess at the limits would
 produce the very 413 this run exists to avoid.
 
-**Both halves of the contract name are checked, and each has its own reason.** The `schema` must be
-`healthrelay.intake-context` *and* the version must be one it lists. A receiver of some other contract may
-well list a version this build also uses, and reading that as agreement would send intake data somewhere it
-was never meant to go.
+The read needs the intake token, sent as `Authorization: Bearer`. A 401 or 403 pauses delivery
+(`tokenRejected`) and a 404 pauses it (`routesOff`): nothing was offered, so nothing is recorded or parked. A 429
+reschedules for the `Retry-After` it states.
 
-The two are reported differently because they are different problems: a receiver whose `schema` is not ours
-is the **wrong endpoint**, while one that answers with our schema and does not list our version is the right
-endpoint at a version this build does not speak. Either way the operations are parked rather than retried —
-retrying cannot change what a receiver understands, and both are configuration facts a person settles rather
-than failures of the operations themselves.
+**A receiver this build cannot deliver to pauses delivery.** The `schema` must be
+`healthrelay.intake-context`, the listed versions must include the one this build writes, and the features
+must include `upsert` and `delete` (`RelayNegotiation`). When any of these fails, the run sends nothing, asks for the token only
+to read the capabilities, and reports each sendable operation as `paused` with the reason. Nothing is recorded against
+those operations: no attempt, no backoff, no suspension. The next run asks again, so an upgraded receiver
+gets everything that was waiting.
+
+A receiver without the `link_projection` feature still gets upserts and deletes. Link-only changes are
+reported as `paused` and stay in their queue.
 
 ## What is injected, and why
 | Injected | Why |
 |---|---|
 | `IntakeContextTransport` | the journal module holds no networking, and the delivery rules are tested against a fake rather than a receiver |
-| the intake token, **asked once per batch** | a token is a credential the connection refreshes. Capturing one at initialization would leave every batch after a mid-run rotation carrying a value that had already expired, each refused 401 and each parking its work against a stale reason. A provider that cannot mint one reschedules the batch: nothing was sent, so nothing is parked |
+| the intake token, **asked once for the capabilities read and once per batch** | a token is a credential the connection refreshes. Capturing one at initialization would leave every batch after a mid-run rotation carrying a value that had already expired, each refused 401 until the next run. A provider that cannot mint one reschedules the batch: nothing was sent, so nothing is parked |
 | `IntakeContextEncoder` | the digests and the canonical bytes are the contract's, and the encoder is the only thing that computes them |
 | `RelayLinkProjectionQueue` | a link projection has no outbox row, so the queue that offered it is told what became of it and owns where it waits |
 | the link snapshot | the journal does not know which samples exist; that is the writer's knowledge. The default is no links, which the contract reads as "nothing linked yet" |
@@ -271,7 +274,7 @@ exception, and for the opposite reason: it is never coming, so waiting on it is 
 `SwiftDataJournalStore` on disk and a fake transport that reads the `operation_id`s out of the bytes it was
 handed, so an assertion is about what was actually encoded rather than about what the test expected. It
 covers every row of the outcome table, 429 with and without `Retry-After` and the ladder a headerless one
-walks, both of them stopping the run, 401 stopping the run and the next run not retrying, a stop on the head
+walks, both of them stopping the run, 401 pausing the run and the next run sending again, a stop on the head
 of a split, 400, 403, 5xx and transport errors, a token that cannot be read and one fetched per batch, a 413
 split that recurses until only a single operation is refused, both batch limits, the order of one intake's
 revisions, a parked *later* revision not stranding an earlier due one, an earlier failure blocking a sound
@@ -289,3 +292,9 @@ operation refused for size keeping the snapshot it was sent, and delivery off �
 destination sends nothing at all, and does not even ask the receiver for its capabilities.
 
 Swift tests run in macOS CI; the acceptance for this package is static.
+
+## The connection model
+
+`RelayConnectionViewModel` connects, reports status and disconnects. No screen shows it and it sends nothing.
+Connect and Disconnect hold the relay gate, so no run is using the stored connection while it changes. If a run
+is still going after the wait, or Erase all data or a restore is running, nothing is changed.

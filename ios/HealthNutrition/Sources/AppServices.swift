@@ -33,6 +33,8 @@ final class AppServices {
     /// The Connections and privacy screen. It reads the same stores and, for its "Erase all data"
     /// action, holds all four as erasers, so one action empties every file the app keeps.
     let connections: ConnectionsPrivacyViewModel
+    /// The relay receiver's connection. No screen shows it yet.
+    let relayConnectionModel: RelayConnectionViewModel
     /// The Daily goals screen, reached from the Library screen's Connections section.
     let goals: GoalsViewModel
     /// The Medication log screens, reached from the Library while its Settings switch is on.
@@ -98,7 +100,8 @@ final class AppServices {
         reminderScheduler: ReminderScheduling,
         productService: (any CommunityProductServicing)? = nil,
         accountServiceOverride: CommunityAccountServicing? = nil,
-        widgetSnapshotEraser: WidgetSnapshotEraser
+        widgetSnapshotEraser: WidgetSnapshotEraser,
+        relayConnectionStore: any RelayConnectionStore
     ) {
         self.displayPreferences = displayPreferences
         let community = Self.makeCommunity()
@@ -174,6 +177,8 @@ final class AppServices {
                 store: store, scheduler: scheduling, erasures: reminderErasures)
         }
         let medicationSweep = medicationReminderEraser
+        // One link for the eraser and the connection model, so both see the same consent.
+        let relayLink = RelayLink(connections: relayConnectionStore, consent: UserDefaultsRelayConsentStore())
         // The order the stores are erased in, and so the order their failures are listed in. The widget eraser runs
         // first so no publish announced before the erase can land after it. The reminder readback is not in this
         // list: it runs after the stores.
@@ -182,11 +187,16 @@ final class AppServices {
                 widgets: widgetSnapshotEraser, savedMeals: savedMealStore, supplements: supplementSchedules,
                 dailyReminders: reminderEraser, customReminders: customReminderEraser,
                 medicationReminders: medicationReminderEraser,
+                relayConnection: RelayConnectionEraser(link: relayLink),
                 journal: journalStore, favorites: favoritesStore, recipes: recipeStore, goals: goalStore,
                 medications: medicationStore))
         // One gate for the Health delivery worker and Erase all data: the erase holds it while it runs, so no
         // delivery pass is between its busy check and its Health write while the stores are emptied (#841).
         let healthKitDeliveryGate = DeliveryRunGate()
+        // The relay worker, when it is registered, takes this gate, so an erase also stops a relay run.
+        let relayDeliveryGate = DeliveryRunGate()
+        let relayConnectionModel = RelayConnectionViewModel(link: relayLink, gate: relayDeliveryGate)
+        self.relayConnectionModel = relayConnectionModel
         connections = ConnectionsPrivacyViewModel(goals: goalStore,
             store: journalStore, favorites: favoritesStore, savedMeals: savedMealStore, medications: medicationStore,
             recipes: recipeStore, appVersion: Self.appVersion,
@@ -210,6 +220,7 @@ final class AppServices {
                 savedMeals.load()
                 savedMeals.clearUndo()
             },
+            afterErase: { leftBehind in relayConnectionModel.afterErase(leftBehind: leftBehind) },
             eraseLocalAccount: {
                 guard let account else { return }
                 try await account.discardLocalSession()
@@ -222,7 +233,9 @@ final class AppServices {
                 if !confirmed, !names.contains("medication reminders") { names.append("medication reminders") }
                 return names
             },
-            deliveryGate: healthKitDeliveryGate)
+            deliveryGate: healthKitDeliveryGate, relayDeliveryGate: relayDeliveryGate)
+        let privacy = connections
+        relayConnectionModel.isBusy = { !privacy.canExport }
         let openFoodFacts = OpenFoodFactsProductLookup(
             client: OpenFoodFactsClient(appVersion: Self.appVersion))
         barcodeLookup = Self.makeBarcodeLookup(community: community, account: account)
@@ -382,6 +395,7 @@ final class AppServices {
         widgets: WidgetSnapshotEraser, savedMeals: UserDefaultsSavedMealStore,
         supplements: UserDefaultsSupplementStackStore, dailyReminders: ReminderEraser,
         customReminders: CustomReminderEraser?, medicationReminders: MedicationReminderEraser? = nil,
+        relayConnection: RelayConnectionEraser,
         journal: SwiftDataJournalStore, favorites: SwiftDataFavoritesStore,
         recipes: SwiftDataRecipeStore, goals: SwiftDataGoalStore, medications: SwiftDataMedicationStore
     ) -> ConnectionsPrivacyViewModel.EraseStores {
@@ -389,7 +403,7 @@ final class AppServices {
             + (medicationReminders.map { [$0] } ?? [])
         return ConnectionsPrivacyViewModel.EraseStores(
             widgets: widgets, savedMeals: savedMeals, supplements: supplements, reminders: reminders,
-            journal: journal, favorites: favorites, recipes: recipes, goals: goals, medications: medications)
+            relayConnection: relayConnection, journal: journal, favorites: favorites, recipes: recipes, goals: goals, medications: medications)
     }
 
     /// The custom-reminder side of a scheduler, when it takes custom reminders. The system scheduler does; a fake may not.
@@ -417,6 +431,9 @@ final class AppServices {
     /// - Parameter accountServiceOverride: a synthetic account service for checking the local-session erase
     ///   wiring. Nil in the app, where the account uses the community client.
     static func make(
+        // No default, so no caller can erase a stand-in while the real item survives. The app passes the Keychain
+        // store; tests run unsigned, where the Keychain refuses every call, and pass the in-memory one.
+        relayConnectionStore: any RelayConnectionStore,
         directory: URL = defaultDirectory,
         displayPreferences: UserDefaultsDisplayPreferences = UserDefaultsDisplayPreferences(),
         reminderScheduler: ReminderScheduling,
@@ -477,7 +494,8 @@ final class AppServices {
             journalStore: journalStore, favoritesStore: favoritesStore, recipeStore: recipeStore,
             goalStore: goalStore, medicationStore: medicationStore, displayPreferences: displayPreferences,
             reminderScheduler: reminderScheduler, productService: productService,
-            accountServiceOverride: accountServiceOverride, widgetSnapshotEraser: widgetSnapshotEraser)
+            accountServiceOverride: accountServiceOverride, widgetSnapshotEraser: widgetSnapshotEraser,
+            relayConnectionStore: relayConnectionStore)
     }
 
     /// Which store file failed to open at startup, so the failure screen names the right one.

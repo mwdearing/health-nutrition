@@ -4,6 +4,27 @@ import XCTest
 
 /// The erase's hold on the delivery gate (#841, #984).
 final class DeliveryRunGateTests: XCTestCase {
+    /// Both workers' gates are held together, or neither is.
+    func testPauseAllHoldsNothingWhenOneGateIsBusy() async {
+        let first = DeliveryRunGate()
+        let second = DeliveryRunGate()
+        await second.enter() // a pass is running on the second gate
+
+        let holds = await [first, second].pauseAll(upTo: 0.05)
+
+        XCTAssertNil(holds)
+        let free = await first.pause(upTo: 0.5)
+        XCTAssertNotNil(free, "the first gate was released")
+        await first.resume(free)
+        await second.leave()
+        let all = await [first, second].pauseAll(upTo: 0.5)
+        XCTAssertEqual(all?.count, 2)
+        await [first, second].resumeAll(all)
+        let again = await [first, second].pauseAll(upTo: 0.5)
+        XCTAssertNotNil(again)
+        await [first, second].resumeAll(again)
+    }
+
     /// Any timeout, however odd, becomes a wait of 0 through an hour, so the timer's conversion cannot trap.
     func testTheTimeoutIsClampedSoNoValueTraps() {
         XCTAssertEqual(DeliveryRunGate.boundedNanoseconds(.infinity), 3_600_000_000_000)

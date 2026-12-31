@@ -51,6 +51,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         private var capabilitiesReads = 0
         private var capabilitiesAnswer: IntakeContextCapabilities
         private var capabilitiesFailure: Error?
+        private var capabilitiesStatus: (code: Int, wait: Int?)?
         private var sendFailure: Error?
         /// The answer used once the script runs out, so a test only scripts the calls it cares about.
         private var defaultResponse = ScriptedResponse(results: [.accepted])
@@ -138,12 +139,37 @@ final class RelayDeliveryWorkerTests: XCTestCase {
 
         // MARK: The transport itself
 
-        func capabilities() async throws -> IntakeContextCapabilities {
+        func capabilities(token: String) async throws -> IntakeContextTransportResponse {
             try lock.withLock {
                 capabilitiesReads += 1
                 if let capabilitiesFailure { throw capabilitiesFailure }
-                return capabilitiesAnswer
+                if let capabilitiesStatus {
+                    return IntakeContextTransportResponse(
+                        statusCode: capabilitiesStatus.code, retryAfterSeconds: capabilitiesStatus.wait)
+                }
+                return IntakeContextTransportResponse(
+                    statusCode: 200, body: Self.document(capabilitiesAnswer))
             }
+        }
+
+        func answerCapabilities(status: Int, retryAfterSeconds: Int? = nil) {
+            lock.withLock { capabilitiesStatus = (status, retryAfterSeconds) }
+        }
+
+        private static func document(_ capabilities: IntakeContextCapabilities) -> Data {
+            let document: [String: Any] = [
+                "schema": capabilities.schema,
+                "supported_versions": capabilities.supportedVersions,
+                "max_body_bytes": capabilities.maxBodyBytes,
+                "max_operations": capabilities.maxOperations,
+                "authentication": [
+                    "scheme": capabilities.authentication.scheme,
+                    "header": capabilities.authentication.header,
+                    "token_type": capabilities.authentication.tokenType,
+                ],
+                "features": capabilities.features,
+            ]
+            return (try? JSONSerialization.data(withJSONObject: document)) ?? Data()
         }
 
         func send(batch: Data, token: String) async throws -> IntakeContextTransportResponse {
@@ -266,7 +292,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         links: @escaping RelayLinkProvider = { _, _ in [] }
     ) -> RelayDeliveryWorker {
         RelayDeliveryWorker(
-            store: store, transport: transport, encoder: encoder, token: token,
+            store: store, transport: transport, encoder: encoder, token: token, gate: DeliveryRunGate(),
             projections: projections ?? RelayLinkProjectionQueueNone(), links: links)
     }
 
@@ -282,14 +308,18 @@ final class RelayDeliveryWorkerTests: XCTestCase {
 
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
     static func capabilities(
-        maxOperations: Int = 32, maxBodyBytes: Int = 262_144
+        maxOperations: Int = 32, maxBodyBytes: Int = 262_144,
+        schema: String = IntakeContextEncoder.schema,
+        versions: [String] = [IntakeContextEncoder.schemaVersion],
+        features: [String] = ["upsert", "delete", "link_projection"]
     ) -> IntakeContextCapabilities {
         IntakeContextCapabilities(
-            schema: IntakeContextEncoder.schema,
-            supportedVersions: [IntakeContextEncoder.schemaVersion],
+            schema: schema,
+            supportedVersions: versions,
             maxBodyBytes: maxBodyBytes,
             maxOperations: maxOperations,
-            authentication: IntakeContextAuthentication(scheme: "bearer", header: "Authorization", tokenType: "intake"))
+            authentication: IntakeContextAuthentication(scheme: "bearer", header: "Authorization", tokenType: "intake"),
+            features: features)
     }
 
     private func relayOperation(
@@ -551,9 +581,9 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(next, when.addingTimeInterval(60))
     }
 
-    /// A 401 stops the run: every later batch would be refused the same way, so one cause is reported
-    /// rather than one refusal per batch, and the operations are parked until someone re-arms them.
-    func testA401StopsTheRunParksTheOperationsAndReportsTheRestAsUnattempted() async throws {
+    /// A 401 stops the run: every later batch would be refused the same way. It pauses delivery and records
+    /// nothing, so a new token sends the same operations.
+    func testA401StopsTheRunPausesAndReportsTheRestAsUnattempted() async throws {
         // One operation per batch, so there is a later batch for the stop to prevent.
         let (store, transport, worker) = try makeWorker(capabilities: Self.capabilities(maxOperations: 1))
         try store.create(sampleIntake(id: intakeID), components: components(), product: nil, now: when)
@@ -564,44 +594,38 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         let outcomes = await worker.runOnce(now: when)
 
         XCTAssertEqual(transport.sendCallCount, 1, "the run stops after the first refused batch")
-        let rejected = outcomes.compactMap { outcome -> RelayDeliveryOutcome? in
-            guard case .needsAttention(_, let reason) = outcome, reason.contains("token") else { return nil }
-            return outcome
-        }
-        XCTAssertEqual(rejected.count, 1, "one refusal, one cause: \(outcomes)")
+        XCTAssertEqual(
+            outcomes.filter {
+                if case .paused(_, .tokenRejected) = $0 { return true } else { return false }
+            }.count, 1, "\(outcomes)")
         XCTAssertEqual(
             outcomes.filter { if case .notAttempted = $0 { return true } else { return false } }.count, 2)
-        let attempted = try XCTUnwrap(
-            outcomes.compactMap { outcome -> String? in
-                guard case .needsAttention(let id, _) = outcome else { return nil }
-                return id
-            }.first)
-        let operation = try XCTUnwrap(try pendingRelay(store).first { $0.operationID == attempted })
-        XCTAssertEqual(operation.attempts, 1)
-        XCTAssertNil(operation.nextAttemptAt, "a refused token is not retried until it is re-armed")
+        for operation in try pendingRelay(store) {
+            XCTAssertEqual(operation.attempts, 0, "a refused token is not a failed attempt")
+            XCTAssertNil(operation.nextAttemptAt)
+            XCTAssertNil(try store.suspensionReason(operationID: operation.operationID), "nothing is parked")
+            XCTAssertNil(try store.recordedLinks(operationID: operation.operationID), "nothing sent is kept")
+        }
     }
 
-    /// A rejected token is parked, so the next run sends nothing and says why.
-    func testAParkedTokenIsNotSentAgainOnTheNextRun() async throws {
+    /// Nothing is parked for a refused token, so the next run sends the operation with no re-arm.
+    func testAPausedTokenIsSentAgainOnTheNextRun() async throws {
         let (store, transport, worker) = try makeWorker()
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
-        transport.answer(.init(
-            statusCode: 401))
+        transport.answer(.init(statusCode: 401))
         _ = await worker.runOnce(now: when)
         transport.reset()
+        transport.answerEverythingAccepted()
 
-        let outcomes = await worker.runOnce(now: when.addingTimeInterval(86_400))
+        _ = await worker.runOnce(now: when.addingTimeInterval(1))
 
-        XCTAssertEqual(transport.sendCallCount, 0, "a refused token is not worth another attempt")
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("the parked reason is reported again, got \(outcomes)")
-        }
-        XCTAssertTrue(reason.contains("token"), reason)
+        XCTAssertEqual(transport.sendCallCount, 1)
+        XCTAssertTrue(try pendingRelay(store).isEmpty, "the operation was delivered")
     }
 
-    /// A 403 and a 400 are permanent for the operations of that batch: the payload or the producer binding
-    /// is refused, so the same bytes are refused on every attempt.
-    func testA403IsPermanentForThoseOperations() async throws {
+    /// A 403 is about the token or its producer, so it pauses like a 401. A 400 is permanent for the operations of
+    /// that batch: the same bytes are refused on every attempt.
+    func testA403PausesAndParksNothing() async throws {
         let (store, transport, worker) = try makeWorker()
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
         transport.answer(.init(
@@ -609,11 +633,11 @@ final class RelayDeliveryWorkerTests: XCTestCase {
 
         let outcomes = await worker.runOnce(now: when)
 
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("a refused producer binding is permanent, got \(outcomes)")
+        guard case .paused(let operationID, .tokenRejected) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("a token for another producer is a connection fault, got \(outcomes)")
         }
-        XCTAssertEqual(reason, "producer_mismatch", "the receiver's own error code is the reason")
-        XCTAssertEqual(try projectionState(store, intakeID: intakeID), .needsAttention)
+        XCTAssertNil(try store.suspensionReason(operationID: operationID), "nothing is parked")
+        XCTAssertNil(try store.recordedLinks(operationID: operationID), "nothing sent is kept")
     }
 
     func testA400IsPermanentForThoseOperations() async throws {
@@ -1296,28 +1320,126 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         XCTAssertEqual(transport.sendCallCount, 1)
     }
 
-    /// The capabilities document has to name this contract's `schema` as well as support its version. A
-    /// receiver of some other contract may well list a version this build also uses, and reading that as
+    /// A receiver of some other contract may well list a version this build also uses, and reading that as
     /// agreement would send intake data somewhere it was never meant to go.
-    func testAReceiverOfAnotherSchemaIsReportedAsAnEndpointMismatchNotPerOperation() async throws {
-        let capabilities = IntakeContextCapabilities(
-            schema: "com.example.some-other-contract",
-            supportedVersions: [IntakeContextEncoder.schemaVersion],
-            maxBodyBytes: 262_144,
-            maxOperations: 32,
-            authentication: IntakeContextAuthentication(
-                scheme: "bearer", header: "Authorization", tokenType: "intake"))
-        let (store, transport, worker) = try makeWorker(capabilities: capabilities)
+    func testAReceiverOfAnotherSchemaPausesDelivery() async throws {
+        try await assertPaused(
+            by: Self.capabilities(schema: "com.example.some-other-contract"),
+            reason: .otherContract(schema: "com.example.some-other-contract"))
+    }
+
+    func testAReceiverWithoutThisSchemaVersionPausesDelivery() async throws {
+        try await assertPaused(
+            by: Self.capabilities(versions: ["0.9", "1.1"]),
+            reason: .unsupportedVersion(supported: ["0.9", "1.1"]))
+    }
+
+    func testAReceiverWithoutDeletePausesDelivery() async throws {
+        try await assertPaused(
+            by: Self.capabilities(features: ["upsert"]), reason: .missingFeatures(["delete"]))
+    }
+
+    func testAReceiverListingSeveralVersionsIsSentTo() async throws {
+        let (store, transport, worker) = try makeWorker(
+            capabilities: Self.capabilities(versions: ["0.9", "1.0", "1.1"]))
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
+
+        _ = await worker.runOnce(now: when)
+
+        XCTAssertEqual(transport.sendCallCount, 1)
+    }
+
+    /// Paused is not failed: the same store delivers everything once the receiver can take it, with no
+    /// attempt counted and nothing to re-arm. While paused the token is asked for only to read capabilities,
+    /// and nothing is sent.
+    private func assertPaused(
+        by capabilities: IntakeContextCapabilities, reason: RelayNegotiation.PauseReason,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let store = try makeStore(try makeDirectory(), enabled: [.healthKit, .relay])
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let queued = try XCTUnwrap(try relayOperation(store))
+        let pausedTransport = FakeIntakeContextTransport(capabilities: capabilities)
+        let asked = TokenRequests()
+        let paused = makeWorker(store: store, transport: pausedTransport, token: {
+            asked.count()
+            return "synthetic-test-token"
+        })
+
+        let outcomes = await paused.runOnce(now: when)
+
+        XCTAssertEqual(
+            outcomes, [.paused(operationID: queued.operationID, reason: reason)], file: file, line: line)
+        XCTAssertEqual(pausedTransport.sendCallCount, 0, file: file, line: line)
+        XCTAssertEqual(asked.total, 1, file: file, line: line)
+        let held = try XCTUnwrap(try relayOperation(store), file: file, line: line)
+        XCTAssertEqual(held.attempts, queued.attempts, file: file, line: line)
+        XCTAssertEqual(held.nextAttemptAt, queued.nextAttemptAt, file: file, line: line)
+        XCTAssertTrue(try store.suspendedOperationIDs().isEmpty, file: file, line: line)
+
+        let upgraded = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let resumed = await makeWorker(store: store, transport: upgraded).runOnce(now: when)
+
+        XCTAssertEqual(resumed.map(\.isResolved), [true], file: file, line: line)
+        XCTAssertEqual(upgraded.sendCallCount, 1, file: file, line: line)
+    }
+
+    func testARefusedCapabilitiesReadPausesWithoutParking() async throws {
+        for (status, reason) in [
+            (401, RelayNegotiation.PauseReason.tokenRejected), (403, .tokenRejected), (404, .routesOff),
+        ] {
+            let (store, transport, worker) = try makeWorker()
+            try store.create(sampleIntake(), components: components(), product: nil, now: when)
+            let queued = try XCTUnwrap(try relayOperation(store))
+            transport.answerCapabilities(status: status)
+
+            let outcomes = await worker.runOnce(now: when)
+
+            XCTAssertEqual(outcomes, [.paused(operationID: queued.operationID, reason: reason)], "\(status)")
+            XCTAssertEqual(transport.sendCallCount, 0, "\(status)")
+            XCTAssertEqual(try XCTUnwrap(try relayOperation(store)).attempts, queued.attempts, "\(status)")
+            XCTAssertTrue(try store.suspendedOperationIDs().isEmpty, "\(status)")
+        }
+    }
+
+    func testARateLimitedCapabilitiesReadWaitsAsAsked() async throws {
+        let (store, transport, worker) = try makeWorker()
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        transport.answerCapabilities(status: 429, retryAfterSeconds: 900)
 
         let outcomes = await worker.runOnce(now: when)
 
-        XCTAssertEqual(transport.sendCallCount, 0, "nothing is sent to an endpoint of another contract")
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("an endpoint mismatch needs a person, not a retry, got \(outcomes)")
+        guard case .retryScheduled(_, let next, _) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("a rate limit is rescheduled, got \(outcomes)")
         }
-        XCTAssertTrue(reason.contains("not an \(IntakeContextEncoder.schema) endpoint"), reason)
-        XCTAssertTrue(reason.contains("com.example.some-other-contract"), "it names what answered: \(reason)")
+        XCTAssertEqual(next, when.addingTimeInterval(900))
+        XCTAssertEqual(transport.sendCallCount, 0)
+    }
+
+    private final class TokenRequests: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests = 0
+        func count() { lock.withLock { requests += 1 } }
+        var total: Int { lock.withLock { requests } }
+    }
+
+    func testWithoutLinkProjectionSupportTheChangeWaitsAndTheUpsertIsSent() async throws {
+        let store = try makeStore(try makeDirectory(), enabled: [.healthKit, .relay])
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let queue = RecordingProjectionQueue()
+        queue.offer([projection(sequence: 2)])
+        let transport = FakeIntakeContextTransport(
+            capabilities: Self.capabilities(features: ["upsert", "delete"]))
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
+
+        let outcomes = await worker.runOnce(now: when)
+
+        XCTAssertEqual(transport.sendCallCount, 1)
+        XCTAssertEqual(outcomes.filter(\.isResolved).count, 1)
+        XCTAssertTrue(outcomes.contains(.paused(
+            operationID: projection(sequence: 2).operationID,
+            reason: .missingFeatures(["link_projection"]))), "\(outcomes)")
+        XCTAssertTrue(queue.recorded.isEmpty, "a held change is not resolved")
     }
 
     /// After a 413 split, an intake the head left unresolved has its later operations held back out of the
@@ -1397,8 +1519,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
     }
 
     /// A rejected token on the head of a split stops there. Every batch carries the same credential, so
-    /// sending the tail is one more request the receiver refuses for the same reason, and it would park
-    /// those operations against a token already known to be bad.
+    /// sending the tail is one more request the receiver refuses for the same reason.
     func testA401OnTheHeadOfASplitBatchStopsBeforeTheTailIsSent() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(id: intakeID), components: components(), product: nil, now: when)
@@ -1417,9 +1538,9 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         XCTAssertEqual(
             outcomes.filter { if case .notAttempted = $0 { return true } else { return false } }.count, 2,
             "the tail is reported as unattempted: \(outcomes)")
-        let parked = try pendingRelay(store).filter { $0.operationID != ordered[0] }
+        let tail = try pendingRelay(store).filter { $0.operationID != ordered[0] }
         XCTAssertEqual(
-            parked.filter { $0.attempts == 0 }.count, 2,
+            tail.filter { $0.attempts == 0 }.count, 2,
             "an operation that was never sent is not recorded as a failed attempt")
     }
 
@@ -1541,9 +1662,9 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         _ = await makeWorker(store: store, transport: transport, token: { await tokens.next() }).runOnce(now: when)
 
         XCTAssertEqual(transport.sendCallCount, 3, "three batches")
-        XCTAssertEqual(tokens.recorded.count, 3, "the token is asked for once per batch, not once per run")
+        XCTAssertEqual(tokens.recorded.count, 4, "once for the capabilities read, then once per batch")
         XCTAssertEqual(
-            transport.sentTokens, ["token-1", "token-2", "token-3"],
+            transport.sentTokens, ["token-2", "token-3", "token-4"],
             "each batch carries the token that was current for it")
     }
 
@@ -1608,6 +1729,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(),
             projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
@@ -1636,6 +1758,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(),
             projections: queue)
 
         _ = await worker.runOnce(now: when)
@@ -1660,7 +1783,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             let worker = RelayDeliveryWorker(
                 store: FlakyReadStore(wrapped: store, failure: failure),
                 transport: FakeIntakeContextTransport(capabilities: Self.capabilities()), encoder: encoder,
-                token: { "synthetic-test-token" }, projections: queue)
+                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue)
 
             _ = await worker.runOnce(now: when)
 
@@ -1931,33 +2054,6 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         }
         XCTAssertEqual(next, when.addingTimeInterval(60))
         XCTAssertEqual(try pendingRelay(store).count, 1)
-    }
-
-    /// A receiver that does not speak this schema version would refuse the batch while parsing it, so the
-    /// run parks the operations instead of sending something the receiver cannot read.
-    func testAReceiverWithoutThisSchemaVersionIsNotSentAnything() async throws {
-        let capabilities = IntakeContextCapabilities(
-            schema: IntakeContextEncoder.schema,
-            supportedVersions: ["0.9"],
-            maxBodyBytes: 262_144,
-            maxOperations: 32,
-            authentication: IntakeContextAuthentication(
-                scheme: "bearer", header: "Authorization", tokenType: "intake"))
-        let (store, transport, worker) = try makeWorker(capabilities: capabilities)
-        try store.create(sampleIntake(), components: components(), product: nil, now: when)
-
-        let outcomes = await worker.runOnce(now: when)
-
-        XCTAssertEqual(transport.sendCallCount, 0)
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("an unreadable version is not a delivery attempt, got \(outcomes)")
-        }
-        // The receiver is the right endpoint and simply does not speak this version, so the reason says so.
-        XCTAssertTrue(reason.contains("does not accept"), reason)
-        XCTAssertTrue(reason.contains("1.0"), "it names the version it writes: \(reason)")
-        XCTAssertTrue(reason.contains("0.9"), "and the one it speaks instead: \(reason)")
-        XCTAssertFalse(
-            reason.contains("not an"), "a wrong-endpoint reason would send the wrong reader looking: \(reason)")
     }
 
     // MARK: - Split tails, superseded projections, and deletions

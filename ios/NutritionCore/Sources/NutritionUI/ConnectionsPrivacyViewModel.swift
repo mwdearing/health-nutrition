@@ -315,6 +315,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let erasers: [JournalErasing]
     private let beforeErase: @MainActor () -> Void
     private let afterSuccessfulErase: @MainActor () -> Void
+    /// Runs after every erase that reached the stores, with the names of what is still on the phone.
+    private let afterErase: @MainActor ([String]) -> Void
     /// Forgets an optional community session on this device; the default keeps account-free builds standalone.
     private let eraseLocalAccount: () async throws -> Void
     /// Reads back the system's pending reminder requests after the reminder erasers ran, and names each kind of
@@ -324,7 +326,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let importWaitSeconds: TimeInterval
     /// The Health delivery worker's run gate. An erase holds it while it runs, so no delivery pass is between its
     /// busy check and its Health write while the stores are emptied (#841). Nil only where no worker runs.
-    private let deliveryGate: DeliveryRunGate?
+    /// The delivery workers' gates, Health first. An erase or a restore holds every one of them.
+    private let deliveryGates: [DeliveryRunGate]
     /// How long an erase waits for a delivery pass that holds the gate; a test shortens it.
     private let deliveryWaitSeconds: TimeInterval
 
@@ -384,15 +387,17 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         preferences: DisplayPreferencesWriting = InMemoryDisplayPreferences(),
         beforeErase: @escaping @MainActor () -> Void = {},
         afterSuccessfulErase: @escaping @MainActor () -> Void = {},
+        afterErase: @escaping @MainActor ([String]) -> Void = { _ in },
         eraseLocalAccount: @escaping () async throws -> Void = {},
         remindersStillPending: @escaping () async -> [String] = { [] },
         importWaitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds,
         importGate: ImportGate = ImportGate(),
         deliveryGate: DeliveryRunGate? = nil,
+        relayDeliveryGate: DeliveryRunGate? = nil,
         deliveryWaitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds
     ) {
         self.importGate = importGate
-        self.deliveryGate = deliveryGate
+        deliveryGates = [deliveryGate, relayDeliveryGate].compactMap { $0 }
         self.deliveryWaitSeconds = deliveryWaitSeconds
         self.store = store
         self.favorites = favorites
@@ -405,6 +410,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         self.erasers = erasers
         self.beforeErase = beforeErase
         self.afterSuccessfulErase = afterSuccessfulErase
+        self.afterErase = afterErase
         self.eraseLocalAccount = eraseLocalAccount
         self.remindersStillPending = remindersStillPending
         self.importWaitSeconds = importWaitSeconds
@@ -675,8 +681,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         // stores are emptied (#841). A pass still running after the wait is not canceled: the erase touches
         // nothing and offers Retry, as it does for an import.
         let erased: Bool
-        let hold = await deliveryGate?.pause(upTo: deliveryWaitSeconds)
-        if deliveryGate == nil || hold != nil {
+        let holds = await deliveryGates.pauseAll(upTo: deliveryWaitSeconds)
+        if holds != nil {
             erased = await eraseHoldingDelivery()
         } else {
             errorMessage = Self.eraseNothingErasedMessage
@@ -685,8 +691,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             erased = false
         }
         // On every exit, the timeout included. A pause that timed out has no hold, so this releases nothing then,
-        // and it can only ever release this erase's own hold.
-        await deliveryGate?.resume(hold)
+        // and it can only ever release this erase's own holds.
+        await deliveryGates.resumeAll(holds)
         return erased
     }
 
@@ -744,6 +750,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         resolveDeferredImportEffectsAfterErase(journalEraseSucceeded: journalEraseSucceeded)
         eraseGeneration += 1
         if !failed { afterSuccessfulErase() }
+        afterErase(leftBehind)
         return !failed
     }
 
@@ -787,6 +794,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         public let savedMeals: JournalErasing
         public let supplements: JournalErasing
         public let reminders: [JournalErasing]
+        /// The relay receiver's address and token. Erased before the journal.
+        public let relayConnection: JournalErasing
         public let journal: JournalErasing
         public let favorites: JournalErasing
         public let recipes: JournalErasing
@@ -796,13 +805,15 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
 
         public init(
             widgets: JournalErasing, savedMeals: JournalErasing, supplements: JournalErasing,
-            reminders: [JournalErasing], journal: JournalErasing, favorites: JournalErasing, recipes: JournalErasing,
+            reminders: [JournalErasing], relayConnection: JournalErasing, journal: JournalErasing,
+            favorites: JournalErasing, recipes: JournalErasing,
             goals: JournalErasing, medications: JournalErasing
         ) {
             self.widgets = widgets
             self.savedMeals = savedMeals
             self.supplements = supplements
             self.reminders = reminders
+            self.relayConnection = relayConnection
             self.journal = journal
             self.favorites = favorites
             self.recipes = recipes
@@ -815,7 +826,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     /// publish announced before the erase lands after it, and journal after the lists it does not depend on.
     public static func eraseOrder(_ stores: EraseStores) -> [JournalErasing] {
         [stores.widgets, stores.savedMeals, stores.supplements] + stores.reminders
-            + [stores.journal, stores.favorites, stores.recipes, stores.goals, stores.medications]
+            + [stores.relayConnection, stores.journal, stores.favorites, stores.recipes, stores.goals, stores.medications]
     }
 
     /// Puts the display preferences back to their defaults and republishes that state, so the screen
@@ -956,7 +967,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         // `defer` opens the gate from a background thread as soon as the store writes are done.
         let goals = self.goals
         let recipes = self.recipes
-        let deliveryGate = self.deliveryGate
+        let deliveryGates = self.deliveryGates
         let deliveryWaitSeconds = self.deliveryWaitSeconds
         let restore = Task.detached(priority: .userInitiated) { () -> ImportOutcome in
             // The gate is opened from the background, and not from the task below: the erase waits on it from
@@ -965,8 +976,9 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             // The restore holds the Health delivery gate while it writes, as the erase does (#982), so no pass is
             // between its busy check and its Health write while the journal is filled. A pass still running after
             // the wait is not canceled: nothing is imported, and the screen says so.
-            let hold = await deliveryGate?.pause(upTo: deliveryWaitSeconds)
-            if deliveryGate != nil, hold == nil { return .failed(.healthDeliveryBusy) }
+            guard let holds = await deliveryGates.pauseAll(upTo: deliveryWaitSeconds) else {
+                return .failed(.healthDeliveryBusy)
+            }
             let outcome: ImportOutcome
             do {
                 outcome = .imported(
@@ -978,8 +990,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
             } catch {
                 outcome = .failed(.other)
             }
-            // On every path past the wait; only this restore's own hold is released.
-            await deliveryGate?.resume(hold)
+            // On every path past the wait; only this restore's own holds are released.
+            await deliveryGates.resumeAll(holds)
             return outcome
         }
         Task { [weak self] in

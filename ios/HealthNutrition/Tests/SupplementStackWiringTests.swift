@@ -29,7 +29,7 @@ final class SupplementStackWiringTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: UserDefaultsSupplementStackStore.key)
             UserDefaults.standard.removeObject(forKey: UserDefaultsSupplementStackStore.takenKey)
         }
-        let services = try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+        let services = try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
         try services.favoritesStore.add(favorite)
         let stack = services.supplementStack
         // As the screen does when it opens, so the list follows the app's reloads.

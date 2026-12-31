@@ -31,8 +31,8 @@ typealias BoundedResponseDispositionHandler = @Sendable (URLSession.ResponseDisp
 #endif
 
 /// Reads URLSession data incrementally and refuses a response before its buffered body exceeds `maxBytes`.
-enum BoundedResponseLoader {
-    static func data(
+public enum BoundedResponseLoader {
+    public static func data(
         for request: URLRequest, session: URLSession, maxBytes: Int
     ) async throws -> (Data, HTTPURLResponse) {
         guard maxBytes > 0 else { throw BoundedResponseError.invalidLimit }

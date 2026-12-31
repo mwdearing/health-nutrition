@@ -11,9 +11,14 @@ public struct USDAFood: Sendable, Equatable {
     public let description: String
     public let brand: String?
     public let dataType: String
+    /// Per 100 g, or per 100 mL when `isVolume` is true. The values are as USDA states them.
     public let nutrientsPer100g: [String: NutrientValue]
+    /// The record's serving unit is a volume (a drink), so the values are per 100 mL.
+    public let isVolume: Bool
     /// The gram weight of one labeled serving, when the record gives one (Branded foods do).
     public let servingGrams: Decimal?
+    /// The volume of one labeled serving, when the record states it in milliliters.
+    public let servingMilliliters: Decimal?
     /// The source's own household wording, such as "1 cup" or "1 medium".
     public let servingText: String?
 }
@@ -215,7 +220,11 @@ public actor USDAFoodDataClient {
                 }
                 nutrients[mapping.key] = .known(value, mapping.unit)
             }
-            let grams = food.servingSize.flatMap { $0 > 0 && food.servingSizeUnit?.lowercased() == "g" ? $0 : nil }
+            // The unit is as the data supplier wrote it. It says whether the values are per 100 g or per 100 mL,
+            // even when no usable serving size comes with it. Anything else is read as weight, with no serving.
+            let unit = food.servingSizeUnit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            let isVolume = unit == "ml" || unit == "mlt"
+            let size = food.servingSize.flatMap { $0 > 0 ? $0 : nil }
             let household = food.householdServingFullText?.trimmingCharacters(in: .whitespacesAndNewlines)
             return USDAFood(
                 fdcId: fdcId,
@@ -225,7 +234,9 @@ public actor USDAFoodDataClient {
                     .first { !$0.isEmpty },
                 dataType: food.dataType ?? "",
                 nutrientsPer100g: nutrients,
-                servingGrams: grams,
+                isVolume: isVolume,
+                servingGrams: unit == "g" || unit == "grm" ? size : nil,
+                servingMilliliters: isVolume ? size : nil,
                 servingText: household?.isEmpty == false ? household : nil)
         }
     }

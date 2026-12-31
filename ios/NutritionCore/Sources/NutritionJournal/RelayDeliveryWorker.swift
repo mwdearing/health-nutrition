@@ -102,7 +102,7 @@ public struct RelayLinkProjectionQueueNone: RelayLinkProjectionQueue {
 ///
 /// **Called once per batch, not once per run.** A token is a credential the connection refreshes, and a run
 /// that captured one at initialization would keep sending a value that expired partway through — every
-/// later batch refused with a 401, and its operations parked for a reason that was already stale. Asking
+/// later batch refused with a 401, and delivery paused over a token that was already replaced. Asking
 /// per batch costs nothing and is what lets one run straddle a rotation.
 ///
 /// Throwing is part of the contract: a connection that cannot mint a token has not sent anything, so the
@@ -201,7 +201,7 @@ public struct RelayDeliveryWorker: Sendable {
 
     private let store: any RelayDeliveryStore
     /// Shared by every copy of this worker, so two calls to `runOnce` never overlap.
-    private let gate = DeliveryRunGate()
+    private let gate: DeliveryRunGate
     /// How a batch reaches the receiver. Injected: this module holds no session, no URL and no client.
     private let transport: any IntakeContextTransport
     /// Builds the canonical bytes and the three digests the receiver recomputes.
@@ -224,6 +224,7 @@ public struct RelayDeliveryWorker: Sendable {
         transport: any IntakeContextTransport,
         encoder: IntakeContextEncoder,
         token: @escaping RelayTokenProvider,
+        gate: DeliveryRunGate,
         projections: any RelayLinkProjectionQueue = RelayLinkProjectionQueueNone(),
         links: @escaping RelayLinkProvider = { _, _ in [] },
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
@@ -237,6 +238,7 @@ public struct RelayDeliveryWorker: Sendable {
         self.projections = projections
         self.links = links
         self.tombstones = tombstones
+        self.gate = gate
     }
 
     /// Processes every due `.relay` operation once and reports what each one did.
@@ -450,51 +452,42 @@ public struct RelayDeliveryWorker: Sendable {
             return outcomes
         }
         let capabilities: IntakeContextCapabilities
-        do {
-            capabilities = try await transport.capabilities()
-        } catch {
-            // The batch limits are the receiver's own numbers. Guessing them would produce the very 413
-            // this run exists to avoid, so nothing is sent and every operation is rescheduled instead.
-            //
+        switch await readCapabilities(now: now) {
+        case .read(let read):
+            capabilities = read
+        case .pause(let reason):
+            outcomes.append(contentsOf: sendable.map { .paused(operationID: $0.operationID, reason: reason) })
+            await settle(deferred, into: &outcomes)
+            return outcomes
+        case .reschedule(let reason, let due):
             // **Only the operations that were eligible to send count as a failed attempt.** `sendable` is
             // exactly those — anything held back above never reached this point — so recording against all
             // of it advances the backoff only for operations that were genuinely going out.
             for item in sendable {
-                outcomes.append(await retry(
-                    item, reason: "the receiver's capabilities could not be read", now: now))
+                outcomes.append(await retry(item, reason: reason, now: now, due: due))
             }
             await settle(deferred, into: &outcomes)
             return outcomes
         }
-        // **Both halves of the contract name are checked, and each has its own reason.** A receiver whose
-        // `schema` is not ours is not a receiver of this contract at all — it may well speak a
-        // compatible-looking version of something else — so its `supported_versions` says nothing about
-        // whether it accepts our payloads. Checking the version alone would read that other endpoint's list
-        // as agreement and send.
-        //
-        // The two are reported differently because they are different problems: one is a wrong endpoint,
-        // the other is the right endpoint at a version this build does not speak. Either way the operations
-        // are parked rather than retried, because retrying cannot change what a receiver understands, and
-        // both are configuration facts a person settles rather than failures of the operations themselves.
-        let mismatch: String?
-        if capabilities.schema != IntakeContextEncoder.schema {
-            mismatch =
-                "the receiver is not an \(IntakeContextEncoder.schema) endpoint: it answered schema "
-                + "\"\(capabilities.schema)\""
-        } else if !capabilities.supports(schemaVersion: IntakeContextEncoder.schemaVersion) {
-            mismatch =
-                "the receiver does not accept \(IntakeContextEncoder.schema) "
-                + "\(IntakeContextEncoder.schemaVersion); it supports "
-                + capabilities.supportedVersions.joined(separator: ", ")
-        } else {
-            mismatch = nil
-        }
-        if let mismatch {
-            for item in sendable {
-                outcomes.append(await park(item, reason: mismatch, now: now))
-            }
+        // **A receiver that cannot take what this build sends pauses delivery; it parks nothing.** The
+        // operations are sound, and the receiver may be upgraded, so nothing is recorded against them and
+        // the next run asks again. See `RelayNegotiation`.
+        let deliverable: [RelayEncodedOperation]
+        switch RelayNegotiation(capabilities) {
+        case .paused(let reason):
+            outcomes.append(contentsOf: sendable.map { .paused(operationID: $0.operationID, reason: reason) })
             await settle(deferred, into: &outcomes)
             return outcomes
+        case .ready(let sendsLinkProjections):
+            // Link-only changes wait in their own queue for a receiver that takes them. Upserts and deletes
+            // never come after one within a run, so holding them back delays nothing else.
+            deliverable = sendable.filter { item in
+                guard !sendsLinkProjections, case .projection = item.origin else { return true }
+                outcomes.append(.paused(
+                    operationID: item.operationID,
+                    reason: .missingFeatures([RelayNegotiation.linkProjectionFeature])))
+                return false
+            }
         }
         var stopped = false
         // What the sends of this run left unresolved, by intake. Kept apart from `blocking`: that map holds
@@ -505,7 +498,7 @@ public struct RelayDeliveryWorker: Sendable {
         // Batches are built only from the sendable prefixes, and every batch is filtered again before it
         // goes: a previous batch, or a split half of one, may have left an intake unresolved, and the
         // receiver never accepted that operation, so its later revisions cannot go now.
-        for batch in Self.batches(sendable, capabilities: capabilities, encoder: encoder) {
+        for batch in Self.batches(deliverable, capabilities: capabilities, encoder: encoder) {
             var candidates: [RelayEncodedOperation] = []
             for item in batch {
                 if let blocker = held[item.intakeID] {
@@ -545,7 +538,7 @@ public struct RelayDeliveryWorker: Sendable {
             // Whatever the run never reached is reported as unattempted rather than quietly dropped, so a
             // run that stopped on a rejected token or a rate limit says which operations it did not try.
             let reported = Set(outcomes.map(\.operationID))
-            for item in sendable where !reported.contains(item.operationID) {
+            for item in deliverable where !reported.contains(item.operationID) {
                 outcomes.append(.notAttempted(
                     operationID: item.operationID,
                     reason: "the run stopped when the receiver asked this producer to stop"))
@@ -555,6 +548,49 @@ public struct RelayDeliveryWorker: Sendable {
         }
         await settle(deferred, into: &outcomes)
         return outcomes
+    }
+
+    /// What asking the receiver for its capabilities came to.
+    private enum CapabilitiesRead {
+        case read(IntakeContextCapabilities)
+        /// Nothing about the operations is at fault, so nothing is recorded against them.
+        case pause(RelayNegotiation.PauseReason)
+        case reschedule(reason: String, due: Date?)
+    }
+
+    /// The batch limits are the receiver's own numbers. Guessing them would produce the very 413 a run exists to
+    /// avoid, so unless they are read, nothing is sent.
+    private func readCapabilities(now: Date) async -> CapabilitiesRead {
+        let credential: String
+        do {
+            credential = try await token()
+        } catch {
+            return .reschedule(reason: "the intake token could not be read", due: nil)
+        }
+        let unread = "the receiver's capabilities could not be read"
+        guard let response = try? await transport.capabilities(token: credential) else {
+            return .reschedule(reason: unread, due: nil)
+        }
+        switch response.statusCode {
+        case 200:
+            guard let capabilities = try? IntakeContextHTTP.decodeCapabilities(response.body) else {
+                return .reschedule(reason: unread, due: nil)
+            }
+            return .read(capabilities)
+        case 401, 403:
+            return .pause(.tokenRejected)
+        case 404:
+            return .pause(.routesOff)
+        case 429:
+            guard let wait = response.retryAfterSeconds else {
+                return .reschedule(reason: "the receiver rate limited this producer without stating a wait", due: nil)
+            }
+            return .reschedule(
+                reason: "the receiver asked this producer to wait \(wait) seconds",
+                due: now.addingTimeInterval(TimeInterval(wait)))
+        default:
+            return .reschedule(reason: unread, due: nil)
+        }
     }
 
     // MARK: - What one encoded operation came from
@@ -988,14 +1024,19 @@ public struct RelayDeliveryWorker: Sendable {
             let delivered = await apply(response, to: ready, now: now)
             return RelayBatchResult(
                 deliveries: prepared.deliveries + delivered, stopsTheRun: false)
-        case 401:
-            // The token is refused. Retrying cannot mint a new one, and every later batch would be refused
-            // the same way, so the run stops and these operations are parked until someone re-arms them.
-            let refused = await result(
-                of: ready, now: now, stopsTheRun: true,
-                refused: "the receiver rejected the intake token, so nothing was delivered")
-            return RelayBatchResult(
-                deliveries: prepared.deliveries + refused.deliveries, stopsTheRun: true)
+        case 401, 403:
+            // The token is refused (401), or it is the wrong kind or another producer's (403), and every later
+            // batch would be refused the same way, so the run stops.
+            // **Delivery pauses; nothing is parked or recorded.** The operations are sound, and a new token
+            // sends them on a later run, as for a refusal of the capabilities read. The receiver refuses
+            // before storing anything, so what this request recorded is released, as for a 429.
+            release(prepared)
+            let paused = ready.map {
+                RelayDelivery(
+                    intakeID: $0.intakeID,
+                    outcome: .paused(operationID: $0.operationID, reason: .tokenRejected))
+            }
+            return RelayBatchResult(deliveries: prepared.deliveries + paused, stopsTheRun: true)
         case 429:
             // **A rate limit stops the run.** The receiver is telling this producer to send less, and the
             // other batches of this run are more of exactly what it just asked for of it — including the
@@ -1078,9 +1119,9 @@ public struct RelayDeliveryWorker: Sendable {
                 refused: "the receiver refused this operation's payload as too large")
             return RelayBatchResult(
                 deliveries: prepared.deliveries + tooLarge.deliveries, stopsTheRun: false)
-        case 400, 403:
-            // Permanent for these operations: the payload or the producer binding is refused, and the same
-            // bytes are refused again on every attempt.
+        case 400:
+            // Permanent for these operations: the payload is refused, and the same bytes are refused again
+            // on every attempt.
             let refused = await result(
                 of: ready, now: now, stopsTheRun: false,
                 refused: Self.errorText(in: response.body) ?? "the receiver refused the batch")
