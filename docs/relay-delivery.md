@@ -66,7 +66,7 @@ second request, not a second decision, so the tail is filtered through the head'
 ### What stops the whole run
 | From | Why |
 |---|---|
-| 401 | every later batch carries the same token to the same receiver, so one cause is reported rather than one refusal per batch |
+| 401 | every later batch carries the same token to the same receiver, so delivery pauses and one cause is reported rather than one refusal per batch |
 | 429 | the receiver asked this producer to send less; the remaining batches are more of exactly that, and a split would not help since the limit is on traffic rather than size |
 
 In both cases the operations already sent are reported as they were, and the ones the run never reached are

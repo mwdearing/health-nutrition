@@ -603,6 +603,8 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         for operation in try pendingRelay(store) {
             XCTAssertEqual(operation.attempts, 0, "a refused token is not a failed attempt")
             XCTAssertNil(operation.nextAttemptAt)
+            XCTAssertNil(try store.suspensionReason(operationID: operation.operationID), "nothing is parked")
+            XCTAssertNil(try store.recordedLinks(operationID: operation.operationID), "nothing sent is kept")
         }
     }
 
