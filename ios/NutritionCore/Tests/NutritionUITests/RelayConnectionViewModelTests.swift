@@ -175,13 +175,29 @@ final class RelayConnectionViewModelTests: XCTestCase {
         }
     }
 
-    func testResetClearsWhatWasTyped() {
+    func testAfterAnEraseTheStatusAndTheTypedInputAreCurrent() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+        await model.connect()
+        // The erase removed the connection, and another store failed.
+        try? RelayConnectionEraser(store: store, consent: consent).eraseAll()
+        model.tokenInput = token
+
+        model.afterErase(leftBehind: ["favorites"])
+
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertEqual(model.tokenInput, "")
+        XCTAssertEqual(model.addressInput, "")
+        XCTAssertFalse(model.tokenMayRemain)
+    }
+
+    func testAnEraseThatCouldNotRemoveTheConnectionSaysSo() {
         let model = makeModel(store: FailingStore(), consent: InMemoryRelayConsentStore())
 
-        model.reset()
+        model.afterErase(leftBehind: ["relay connection"])
 
-        XCTAssertEqual(model.addressInput, "")
-        XCTAssertEqual(model.tokenInput, "")
-        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertTrue(model.tokenMayRemain)
+        XCTAssertEqual(model.statusMessage, "Sending is off. The token is still on this phone.")
     }
 }

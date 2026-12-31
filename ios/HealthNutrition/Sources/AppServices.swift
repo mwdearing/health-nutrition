@@ -215,12 +215,12 @@ final class AppServices {
                 // No Diary header keeps Apple Health figures read before the erase.
                 journalModel.forgetHealthTotals()
                 account?.refreshAfterErase()
-                relayConnectionModel.reset()
                 // The list is read again so no screen shows a meal the erase removed, and an Undo offer
                 // for entries the erase already removed goes with it.
                 savedMeals.load()
                 savedMeals.clearUndo()
             },
+            afterErase: { leftBehind in relayConnectionModel.afterErase(leftBehind: leftBehind) },
             eraseLocalAccount: {
                 guard let account else { return }
                 try await account.discardLocalSession()

@@ -154,6 +154,25 @@ final class ConnectionsPrivacyEraseTests: XCTestCase {
         await gate.leave()
     }
 
+    /// The caller hears what was left behind after a partial erase, and nothing when nothing was erased.
+    func testAfterEraseReportsWhatIsLeftAndIsSkippedWhenNothingWasErased() async {
+        var reports: [[String]] = []
+        let gate = DeliveryRunGate()
+        let eraser = RecordingEraser(failure: CocoaError(.fileWriteUnknown), name: "favorites")
+        let model = ConnectionsPrivacyViewModel(
+            goals: InMemoryGoalStore(), store: EraseStubStore(), favorites: EraseStubFavorites(), erasers: [eraser],
+            afterErase: { reports.append($0) }, deliveryGate: gate, deliveryWaitSeconds: 0.05)
+
+        await gate.enter()
+        _ = await model.eraseAllData()
+        XCTAssertTrue(reports.isEmpty, "the erase timed out")
+        await gate.leave()
+
+        _ = await model.eraseAllData()
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(reports.first?.contains("favorites"), true)
+    }
+
     /// A relay run still going after the wait stops the erase, and the Health gate is released again.
     func testEraseGivesUpWhileARelayRunHoldsItsGate() async {
         let health = DeliveryRunGate()

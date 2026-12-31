@@ -77,12 +77,13 @@ public final class RelayConnectionViewModel: ObservableObject {
         }
     }
 
-    /// After Erase all data: nothing typed or reported before it stays on screen.
-    public func reset() {
+    /// After Erase all data reached the stores, whether or not all of them erased: nothing typed or reported
+    /// before it stays on screen, and a connection the erase could not remove is still offered for removal.
+    public func afterErase(leftBehind: [String]) {
         addressInput = ""
         tokenInput = ""
         errorMessage = nil
-        tokenMayRemain = false
+        tokenMayRemain = leftBehind.contains(RelayConnectionEraser.name)
         refresh()
     }
 

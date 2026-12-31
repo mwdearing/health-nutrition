@@ -239,7 +239,8 @@ public struct RelayLink: Sendable {
 
 /// Erase all data's eraser for the relay connection.
 public final class RelayConnectionEraser: JournalErasing {
-    public let erasureName = "relay connection"
+    public static let name = "relay connection"
+    public let erasureName = RelayConnectionEraser.name
     private let link: RelayLink
 
     public init(link: RelayLink) {
