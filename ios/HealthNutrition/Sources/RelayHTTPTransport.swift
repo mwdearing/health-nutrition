@@ -1,5 +1,6 @@
 import Foundation
 import NutritionJournal
+import NutritionProviders
 
 /// The connection to one receiver. Nothing creates one yet: the relay destination stays off.
 ///
@@ -9,8 +10,10 @@ struct RelayHTTPTransport: IntakeContextTransport {
     /// Why nothing came back. `URLError` carries the failing address, which is private, so it is not passed on.
     enum Failure: Error, Equatable {
         case unreachable
-        case notHTTP
     }
+
+    /// Far above any capabilities document or batch result.
+    static let maxResponseBytes = 1 * 1_024 * 1_024
 
     private let baseURL: URL
     private let session: URLSession
@@ -53,16 +56,16 @@ struct RelayHTTPTransport: IntakeContextTransport {
 
     private func perform(_ request: URLRequest) async throws -> IntakeContextTransportResponse {
         let data: Data
-        let response: URLResponse
+        let http: HTTPURLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, http) = try await BoundedResponseLoader.data(
+                for: request, session: session, maxBytes: Self.maxResponseBytes)
         } catch {
             throw Failure.unreachable
         }
-        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
         return IntakeContextTransportResponse(
-            statusCode: http.statusCode, retryAfterSeconds: wait.map { max($0, 0) }, body: data)
+            statusCode: http.statusCode, retryAfterSeconds: wait, body: data)
     }
 }
 

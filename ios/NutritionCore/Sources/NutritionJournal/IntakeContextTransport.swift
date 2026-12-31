@@ -78,12 +78,15 @@ public struct IntakeContextTransportResponse: Sendable, Equatable {
     /// `Retry-After` in whole seconds, when the receiver sent one. Nil means it said nothing, so the
     /// backoff schedule decides the wait rather than a rate limit the receiver never stated.
     public let retryAfterSeconds: Int?
+    /// The longest `Retry-After` honored.
+    public static let longestWaitSeconds = 86_400
     /// The response body, exactly as it arrived.
     public let body: Data
 
     public init(statusCode: Int, retryAfterSeconds: Int? = nil, body: Data = Data()) {
         self.statusCode = statusCode
-        self.retryAfterSeconds = retryAfterSeconds
+        // Held to a day whoever built the response: a receiver does not get to postpone delivery for years.
+        self.retryAfterSeconds = retryAfterSeconds.map { min(max($0, 0), Self.longestWaitSeconds) }
         self.body = body
     }
 }

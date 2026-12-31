@@ -20,6 +20,13 @@ final class IntakeContextHTTPTests: XCTestCase {
         }
     }
 
+    func testAStatedWaitIsHeldToADay() {
+        for (stated, held) in [(Int.max, 86_400), (-5, 0), (900, 900)] {
+            XCTAssertEqual(
+                IntakeContextTransportResponse(statusCode: 429, retryAfterSeconds: stated).retryAfterSeconds, held)
+        }
+    }
+
     func testACapabilitiesDocumentIsRead() throws {
         let capabilities = try IntakeContextHTTP.decodeCapabilities(Data(document.utf8))
         XCTAssertEqual(capabilities.schema, "healthrelay.intake-context")
