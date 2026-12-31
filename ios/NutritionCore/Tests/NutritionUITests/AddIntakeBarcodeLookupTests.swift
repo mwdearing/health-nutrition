@@ -38,9 +38,11 @@ private final class GatedBarcodeLookup: BarcodeProductLookup, @unchecked Sendabl
     }
 
     func lookUp(barcode: String) async -> BarcodeLookupResult {
-        requestedBarcodes.append(barcode)
-        return await withCheckedContinuation { continuation in
+        await withCheckedContinuation { continuation in
+            // Held before the barcode is recorded: a test answers as soon as it sees the barcode, and an answer
+            // that found nothing to resume would leave this call waiting for good.
             self.continuation = continuation
+            requestedBarcodes.append(barcode)
         }
     }
 
