@@ -23,7 +23,7 @@ final class AppServicesMedicationStartupTests: XCTestCase {
     }
 
     private func makeServices(_ directory: URL) throws -> AppServices {
-        try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+        try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
     }
 
     func testADamagedMedicationFileDoesNotBlockLaunch() throws {

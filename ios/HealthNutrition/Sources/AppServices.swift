@@ -420,14 +420,15 @@ final class AppServices {
     /// - Parameter accountServiceOverride: a synthetic account service for checking the local-session erase
     ///   wiring. Nil in the app, where the account uses the community client.
     static func make(
+        // No default, so no caller can erase a stand-in while the real item survives. The app passes the Keychain
+        // store; tests run unsigned, where the Keychain refuses every call, and pass the in-memory one.
+        relayConnectionStore: any RelayConnectionStore,
         directory: URL = defaultDirectory,
         displayPreferences: UserDefaultsDisplayPreferences = UserDefaultsDisplayPreferences(),
         reminderScheduler: ReminderScheduling,
         productService: (any CommunityProductServicing)? = nil,
         accountServiceOverride: CommunityAccountServicing? = nil,
-        widgetSnapshotEraser: WidgetSnapshotEraser = WidgetSnapshotEraser(),
-        // The app passes the Keychain store. Tests run unsigned, where the Keychain refuses every call.
-        relayConnectionStore: any RelayConnectionStore = InMemoryRelayConnectionStore()
+        widgetSnapshotEraser: WidgetSnapshotEraser = WidgetSnapshotEraser()
     ) throws -> AppServices {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Which destinations the journal queues work for.

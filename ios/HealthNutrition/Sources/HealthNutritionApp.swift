@@ -28,7 +28,7 @@ struct HealthNutritionApp: App {
 
     private static func wireServices() throws -> AppServices {
         let made = try AppServices.make(
-            reminderScheduler: SystemReminderScheduler(), relayConnectionStore: KeychainRelayConnectionStore())
+            relayConnectionStore: KeychainRelayConnectionStore(), reminderScheduler: SystemReminderScheduler())
         AppServicesRegistry.register(made)
         widgetSnapshots.start(today: made.today, isErasing: { made.connections.isErasing })
         WatchSessionTransport.shared.onReady = { WatchSnapshotSender.shared.transportBecameReady() }

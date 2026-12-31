@@ -17,7 +17,7 @@ final class AppServicesMedicationExportTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let services = try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+        let services = try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
         let vial = Medication(
             id: UUID(uuidString: "0A000000-0000-4000-8000-000000000001")!, name: "Example vial", unit: .mg,
             scheduleDays: 7)
