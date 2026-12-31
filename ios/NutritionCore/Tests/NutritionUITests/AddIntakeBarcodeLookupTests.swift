@@ -1,3 +1,4 @@
+import Foundation
 import NutritionDomain
 import NutritionJournal
 import XCTest
