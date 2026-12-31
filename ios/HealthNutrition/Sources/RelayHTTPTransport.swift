@@ -6,7 +6,7 @@ import NutritionProviders
 ///
 /// It keeps nothing: no cache, no cookies, no stored credentials. It follows no redirect, so neither the token nor
 /// intake data goes to an address other than the one given.
-struct RelayHTTPTransport: IntakeContextTransport {
+final class RelayHTTPTransport: IntakeContextTransport {
     /// Why nothing came back. `URLError` carries the failing address, which is private, so it is not passed on.
     enum Failure: Error, Equatable {
         case unreachable
@@ -21,6 +21,11 @@ struct RelayHTTPTransport: IntakeContextTransport {
     init(connection: RelayConnection, configuration: URLSessionConfiguration = Self.configuration()) {
         baseURL = connection.baseURL
         session = URLSession(configuration: configuration, delegate: RelayRedirectRefuser(), delegateQueue: nil)
+    }
+
+    /// A session holds its delegate and connections until it is told to let go.
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     static func configuration() -> URLSessionConfiguration {
@@ -63,7 +68,9 @@ struct RelayHTTPTransport: IntakeContextTransport {
         } catch {
             throw Failure.unreachable
         }
-        let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+        let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap {
+            IntakeContextHTTP.retryAfterSeconds($0, now: Date())
+        }
         return IntakeContextTransportResponse(
             statusCode: http.statusCode, retryAfterSeconds: wait, body: data)
     }

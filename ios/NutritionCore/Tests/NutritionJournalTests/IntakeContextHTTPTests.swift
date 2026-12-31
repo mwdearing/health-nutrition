@@ -27,6 +27,14 @@ final class IntakeContextHTTPTests: XCTestCase {
         }
     }
 
+    func testRetryAfterIsSecondsOrAnHTTPDate() {
+        let now = Date(timeIntervalSince1970: 784_111_777)
+        XCTAssertEqual(IntakeContextHTTP.retryAfterSeconds("120", now: now), 120)
+        XCTAssertEqual(IntakeContextHTTP.retryAfterSeconds("Sun, 06 Nov 1994 08:59:37 GMT", now: now), 600)
+        XCTAssertEqual(IntakeContextHTTP.retryAfterSeconds("Sun, 06 Nov 1994 08:00:00 GMT", now: now), 0)
+        XCTAssertNil(IntakeContextHTTP.retryAfterSeconds("soon", now: now))
+    }
+
     func testACapabilitiesDocumentIsRead() throws {
         let capabilities = try IntakeContextHTTP.decodeCapabilities(Data(document.utf8))
         XCTAssertEqual(capabilities.schema, "healthrelay.intake-context")

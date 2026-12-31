@@ -13,6 +13,19 @@ public enum IntakeContextHTTP {
         return URL(string: text + "/" + path) ?? base.appendingPathComponent(path)
     }
 
+    /// `Retry-After` as seconds from `now`. The header is either a count of seconds or an HTTP date.
+    public static func retryAfterSeconds(_ header: String, now: Date) -> Int? {
+        let text = header.trimmingCharacters(in: .whitespaces)
+        if let seconds = Int(text) { return seconds }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let date = formatter.date(from: text) else { return nil }
+        let wait = date.timeIntervalSince(now).rounded(.up)
+        return Int(min(max(wait, 0), Double(IntakeContextTransportResponse.longestWaitSeconds)))
+    }
+
     public struct MalformedCapabilities: Error, Equatable {
         public init() {}
     }
