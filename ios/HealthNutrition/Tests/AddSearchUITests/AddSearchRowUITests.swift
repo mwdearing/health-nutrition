@@ -141,6 +141,12 @@ final class AddSearchRowUITests: XCTestCase {
         if getStarted.waitForExistence(timeout: 5) { getStarted.tap() }
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", entryName)).firstMatch
         guard row.waitForExistence(timeout: 10) else { return }
+        // The row can start below the fold, where it is never hittable, so it is scrolled into view first.
+        var rowSwipes = 0
+        while !row.isHittable && rowSwipes < 5 {
+            app.swipeUp()
+            rowSwipes += 1
+        }
         // Swiping before the entry screen is up scrolls Today instead, and Delete entry is never found.
         XCTAssertTrue(
             tapToOpen(row, until: app.navigationBars["Entry"]), "teardown: the logged entry did not open")
