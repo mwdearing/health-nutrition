@@ -57,9 +57,10 @@ public protocol RecipeStore: AnyObject, Sendable {
     func markRecipeRestoreReceiptDone(_ receipt: String) throws
     /// A receipt that is not there is not an error.
     func removeRecipeRestoreReceipt(_ receipt: String) throws
-    /// Removes a restored recipe, rows and all, only while it is still exactly `versions`.
+    /// Removes a restored recipe, rows and all, only while it is still exactly `versions`. With a receipt, the same
+    /// save moves the id back to the recipes to write, so a retry of the file restores it.
     @discardableResult
-    func removeRecipeIfUnchanged(_ versions: [RecipeVersion]) throws -> Bool
+    func removeRecipeIfUnchanged(_ versions: [RecipeVersion], receipt: String?) throws -> Bool
 }
 
 /// A store that keeps no receipts refuses a recipe restore, so a recipe is never written without the record that
@@ -77,5 +78,5 @@ extension RecipeStore {
         throw JournalImportError.corrupt("this recipe store keeps no restore receipt")
     }
     public func removeRecipeRestoreReceipt(_ receipt: String) throws {}
-    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion]) throws -> Bool { false }
+    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion], receipt: String?) throws -> Bool { false }
 }

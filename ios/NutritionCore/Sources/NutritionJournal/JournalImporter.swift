@@ -30,7 +30,7 @@ public enum JournalImportError: Error, Sendable, Equatable {
     /// rows from the restore that may remain; no entry content or underlying store error is exposed.
     /// The counts are what this file's entries still hold in the journal; nil when the journal could not be read, so the
     /// count is unknown rather than zero.
-    case partialRestore(retainedIntakes: Int?, retainedTombstones: Int?)
+    case partialRestore(retainedIntakes: Int?, retainedTombstones: Int?, retainedRecipes: Int = 0)
     /// A write failed after the journal was written, and the undo put everything back. Nothing from the file remains.
     case rolledBack
 }
@@ -619,14 +619,18 @@ public enum JournalImporter {
                 }
                 // Recipes: only the ones this run wrote, and only while unchanged. One that stays keeps the receipt and flag.
                 if let recipesTarget {
+                    let kept: Int
                     do {
-                        guard try undoRecipes(plan, in: recipesTarget, receipt: digest) else {
-                            throw JournalImportError.rolledBack
-                        }
-                        try recipesTarget.removeRecipeRestoreReceipt(digest)
+                        kept = try undoRecipes(plan, in: recipesTarget, receipt: digest)
+                        if kept == 0 { try recipesTarget.removeRecipeRestoreReceipt(digest) }
                     } catch {
                         keepFlag = true
                         throw JournalImportError.partialRestore(retainedIntakes: 0, retainedTombstones: 0)
+                    }
+                    if kept > 0 {
+                        keepFlag = true
+                        throw JournalImportError.partialRestore(
+                            retainedIntakes: 0, retainedTombstones: 0, retainedRecipes: kept)
                     }
                 }
                 // A saved meal the phone keeps is not a transient failure: a retry meets the same meal, so its own message stays.
@@ -1168,7 +1172,8 @@ public enum JournalImporter {
                   seen.insert(item.recipeID).inserted
             else { throw JournalImportError.corrupt("the export lists a recipe twice or with an id it cannot have") }
             let numbers = item.versions.map(\.number)
-            guard let first = numbers.first, first >= 1, zip(numbers, numbers.dropFirst()).allSatisfy({ $0 < $1 })
+            // The bound keeps a hand-edited number from overflowing the next edit's `latest + 1`.
+            guard let first = numbers.first, first >= 1, numbers.allSatisfy({ $0 <= 1_000_000 }), zip(numbers, numbers.dropFirst()).allSatisfy({ $0 < $1 })
             else { throw JournalImportError.corrupt("a recipe's versions are missing or out of order") }
             do { return try item.recipeVersions() } catch {
                 throw JournalImportError.corrupt("a recipe version cannot be read")
@@ -1197,14 +1202,15 @@ public enum JournalImporter {
         }
     }
 
-    /// Removes the recipes the receipt says were written. Returns false when one is left because it has changed.
-    static func undoRecipes(_ plan: JournalRestorePlan, in store: RecipeStore, receipt: String) throws -> Bool {
+    /// Removes the recipes the receipt says were written, putting each removed one back on the receipt's list to
+    /// write. Returns how many were kept because they have changed.
+    static func undoRecipes(_ plan: JournalRestorePlan, in store: RecipeStore, receipt: String) throws -> Int {
         let written = Set(try store.recipeRestoreReceipt(receipt)?.written ?? [])
-        var clean = true
+        var kept = 0
         for versions in plan.recipes where written.contains(versions[0].recipeID) {
-            if try !store.removeRecipeIfUnchanged(versions) { clean = false }
+            if try !store.removeRecipeIfUnchanged(versions, receipt: receipt) { kept += 1 }
         }
-        return clean
+        return kept
     }
 
     /// The medication log a version 9 file carries, checked as a whole before anything is written. An id that is not a

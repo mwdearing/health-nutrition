@@ -166,6 +166,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
     }
 
     public func version(recipeID: String, number: Int) throws -> RecipeVersion? {
+        guard !recipeID.hasPrefix(Self.receiptPrefix) else { return nil }
         let context = ModelContext(try openContainer())
         let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>(
             predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == recipeID && $0.number == number }))
@@ -177,6 +178,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
     /// else, so one damaged version in a recipe's history does not stop the next one from being
     /// written; `list()` counts the rows it skips.
     public func versions(of recipeID: String) throws -> [RecipeVersion] {
+        guard !recipeID.hasPrefix(Self.receiptPrefix) else { return [] }
         let context = ModelContext(try openContainer())
         let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>(
             predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == recipeID },
@@ -308,7 +310,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
     /// only when the stored recipe is still exactly `versions`: a recipe with a new, changed or unreadable version,
     /// or one the person has deleted since, is left as it is. Returns whether it was removed.
     @discardableResult
-    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion]) throws -> Bool {
+    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion], receipt: String? = nil) throws -> Bool {
         guard let id = versions.first?.recipeID, versions.allSatisfy({ $0.recipeID == id }) else { return false }
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -322,6 +324,13 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
               rows.compactMap({ try? Self.decode($0) }) == versions.sorted(by: { $0.number < $1.number })
         else { return false }
         for row in rows { context.delete(row) }
+        if let receipt, let row = try receiptRow(receipt, in: context) {
+            var record = try Self.decodeReceipt(row)
+            record.written.removeAll { $0 == id }
+            if !record.pending.contains(id) { record.pending.append(id) }
+            record.done = false
+            row.payloadJSON = try Self.encodeReceipt(record)
+        }
         try context.save()
         return true
     }
