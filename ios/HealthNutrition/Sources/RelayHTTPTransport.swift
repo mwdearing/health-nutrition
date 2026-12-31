@@ -1,0 +1,77 @@
+import Foundation
+import NutritionJournal
+
+/// The connection to one receiver. Nothing creates one yet: the relay destination stays off.
+///
+/// It keeps nothing: no cache, no cookies, no stored credentials. It follows no redirect, so neither the token nor
+/// intake data goes to an address other than the one given.
+struct RelayHTTPTransport: IntakeContextTransport {
+    /// Why nothing came back. `URLError` carries the failing address, which is private, so it is not passed on.
+    enum Failure: Error, Equatable {
+        case unreachable
+        case notHTTP
+    }
+
+    private let baseURL: URL
+    private let session: URLSession
+
+    init(connection: RelayConnection, configuration: URLSessionConfiguration = Self.configuration()) {
+        baseURL = connection.baseURL
+        session = URLSession(configuration: configuration, delegate: RelayRedirectRefuser(), delegateQueue: nil)
+    }
+
+    static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 60
+        return configuration
+    }
+
+    func capabilities(token: String) async throws -> IntakeContextTransportResponse {
+        try await perform(request(IntakeContextHTTP.capabilitiesPath, token: token))
+    }
+
+    func send(batch: Data, token: String) async throws -> IntakeContextTransportResponse {
+        var request = request(IntakeContextHTTP.batchesPath, token: token)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = batch
+        return try await perform(request)
+    }
+
+    /// The header is fixed: a receiver does not get to name where the token goes.
+    func request(_ path: String, token: String) -> URLRequest {
+        var request = URLRequest(url: IntakeContextHTTP.url(base: baseURL, path: path))
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    private func perform(_ request: URLRequest) async throws -> IntakeContextTransportResponse {
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw Failure.unreachable
+        }
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) }
+        return IntakeContextTransportResponse(
+            statusCode: http.statusCode, retryAfterSeconds: wait.map { max($0, 0) }, body: data)
+    }
+}
+
+/// Answers every redirect with "do not follow", so the redirect itself is the response.
+final class RelayRedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}

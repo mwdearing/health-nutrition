@@ -51,6 +51,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         private var capabilitiesReads = 0
         private var capabilitiesAnswer: IntakeContextCapabilities
         private var capabilitiesFailure: Error?
+        private var capabilitiesStatus: (code: Int, wait: Int?)?
         private var sendFailure: Error?
         /// The answer used once the script runs out, so a test only scripts the calls it cares about.
         private var defaultResponse = ScriptedResponse(results: [.accepted])
@@ -138,12 +139,37 @@ final class RelayDeliveryWorkerTests: XCTestCase {
 
         // MARK: The transport itself
 
-        func capabilities() async throws -> IntakeContextCapabilities {
+        func capabilities(token: String) async throws -> IntakeContextTransportResponse {
             try lock.withLock {
                 capabilitiesReads += 1
                 if let capabilitiesFailure { throw capabilitiesFailure }
-                return capabilitiesAnswer
+                if let capabilitiesStatus {
+                    return IntakeContextTransportResponse(
+                        statusCode: capabilitiesStatus.code, retryAfterSeconds: capabilitiesStatus.wait)
+                }
+                return IntakeContextTransportResponse(
+                    statusCode: 200, body: Self.document(capabilitiesAnswer))
             }
+        }
+
+        func answerCapabilities(status: Int, retryAfterSeconds: Int? = nil) {
+            lock.withLock { capabilitiesStatus = (status, retryAfterSeconds) }
+        }
+
+        private static func document(_ capabilities: IntakeContextCapabilities) -> Data {
+            let document: [String: Any] = [
+                "schema": capabilities.schema,
+                "supported_versions": capabilities.supportedVersions,
+                "max_body_bytes": capabilities.maxBodyBytes,
+                "max_operations": capabilities.maxOperations,
+                "authentication": [
+                    "scheme": capabilities.authentication.scheme,
+                    "header": capabilities.authentication.header,
+                    "token_type": capabilities.authentication.tokenType,
+                ],
+                "features": capabilities.features,
+            ]
+            return (try? JSONSerialization.data(withJSONObject: document)) ?? Data()
         }
 
         func send(batch: Data, token: String) async throws -> IntakeContextTransportResponse {
@@ -1330,7 +1356,8 @@ final class AlternatingLinkProvider: @unchecked Sendable {
     }
 
     /// Paused is not failed: the same store delivers everything once the receiver can take it, with no
-    /// attempt counted and nothing to re-arm. While paused no token is asked for and nothing is sent.
+    /// attempt counted and nothing to re-arm. While paused the token is asked for only to read capabilities,
+    /// and nothing is sent.
     private func assertPaused(
         by capabilities: IntakeContextCapabilities, reason: RelayNegotiation.PauseReason,
         file: StaticString = #filePath, line: UInt = #line
@@ -1350,7 +1377,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         XCTAssertEqual(
             outcomes, [.paused(operationID: queued.operationID, reason: reason)], file: file, line: line)
         XCTAssertEqual(pausedTransport.sendCallCount, 0, file: file, line: line)
-        XCTAssertEqual(asked.total, 0, file: file, line: line)
+        XCTAssertEqual(asked.total, 1, file: file, line: line)
         let held = try XCTUnwrap(try relayOperation(store), file: file, line: line)
         XCTAssertEqual(held.attempts, queued.attempts, file: file, line: line)
         XCTAssertEqual(held.nextAttemptAt, queued.nextAttemptAt, file: file, line: line)
@@ -1361,6 +1388,38 @@ final class AlternatingLinkProvider: @unchecked Sendable {
 
         XCTAssertEqual(resumed.map(\.isResolved), [true], file: file, line: line)
         XCTAssertEqual(upgraded.sendCallCount, 1, file: file, line: line)
+    }
+
+    func testARefusedCapabilitiesReadPausesWithoutParking() async throws {
+        for (status, reason) in [
+            (401, RelayNegotiation.PauseReason.tokenRejected), (403, .tokenRejected), (404, .routesOff),
+        ] {
+            let (store, transport, worker) = try makeWorker()
+            try store.create(sampleIntake(), components: components(), product: nil, now: when)
+            let queued = try XCTUnwrap(try relayOperation(store))
+            transport.answerCapabilities(status: status)
+
+            let outcomes = await worker.runOnce(now: when)
+
+            XCTAssertEqual(outcomes, [.paused(operationID: queued.operationID, reason: reason)], "\(status)")
+            XCTAssertEqual(transport.sendCallCount, 0, "\(status)")
+            XCTAssertEqual(try XCTUnwrap(try relayOperation(store)).attempts, queued.attempts, "\(status)")
+            XCTAssertTrue(try store.suspendedOperationIDs().isEmpty, "\(status)")
+        }
+    }
+
+    func testARateLimitedCapabilitiesReadWaitsAsAsked() async throws {
+        let (store, transport, worker) = try makeWorker()
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        transport.answerCapabilities(status: 429, retryAfterSeconds: 900)
+
+        let outcomes = await worker.runOnce(now: when)
+
+        guard case .retryScheduled(_, let next, _) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("a rate limit is rescheduled, got \(outcomes)")
+        }
+        XCTAssertEqual(next, when.addingTimeInterval(900))
+        XCTAssertEqual(transport.sendCallCount, 0)
     }
 
     private final class TokenRequests: @unchecked Sendable {
@@ -1610,9 +1669,9 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         _ = await makeWorker(store: store, transport: transport, token: { await tokens.next() }).runOnce(now: when)
 
         XCTAssertEqual(transport.sendCallCount, 3, "three batches")
-        XCTAssertEqual(tokens.recorded.count, 3, "the token is asked for once per batch, not once per run")
+        XCTAssertEqual(tokens.recorded.count, 4, "once for the capabilities read, then once per batch")
         XCTAssertEqual(
-            transport.sentTokens, ["token-1", "token-2", "token-3"],
+            transport.sentTokens, ["token-2", "token-3", "token-4"],
             "each batch carries the token that was current for it")
     }
 

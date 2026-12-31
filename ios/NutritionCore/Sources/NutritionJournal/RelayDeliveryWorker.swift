@@ -450,18 +450,19 @@ public struct RelayDeliveryWorker: Sendable {
             return outcomes
         }
         let capabilities: IntakeContextCapabilities
-        do {
-            capabilities = try await transport.capabilities()
-        } catch {
-            // The batch limits are the receiver's own numbers. Guessing them would produce the very 413
-            // this run exists to avoid, so nothing is sent and every operation is rescheduled instead.
-            //
+        switch await readCapabilities(now: now) {
+        case .read(let read):
+            capabilities = read
+        case .pause(let reason):
+            outcomes.append(contentsOf: sendable.map { .paused(operationID: $0.operationID, reason: reason) })
+            await settle(deferred, into: &outcomes)
+            return outcomes
+        case .reschedule(let reason, let due):
             // **Only the operations that were eligible to send count as a failed attempt.** `sendable` is
             // exactly those — anything held back above never reached this point — so recording against all
             // of it advances the backoff only for operations that were genuinely going out.
             for item in sendable {
-                outcomes.append(await retry(
-                    item, reason: "the receiver's capabilities could not be read", now: now))
+                outcomes.append(await retry(item, reason: reason, now: now, due: due))
             }
             await settle(deferred, into: &outcomes)
             return outcomes
@@ -545,6 +546,49 @@ public struct RelayDeliveryWorker: Sendable {
         }
         await settle(deferred, into: &outcomes)
         return outcomes
+    }
+
+    /// What asking the receiver for its capabilities came to.
+    private enum CapabilitiesRead {
+        case read(IntakeContextCapabilities)
+        /// Nothing about the operations is at fault, so nothing is recorded against them.
+        case pause(RelayNegotiation.PauseReason)
+        case reschedule(reason: String, due: Date?)
+    }
+
+    /// The batch limits are the receiver's own numbers. Guessing them would produce the very 413 a run exists to
+    /// avoid, so unless they are read, nothing is sent.
+    private func readCapabilities(now: Date) async -> CapabilitiesRead {
+        let credential: String
+        do {
+            credential = try await token()
+        } catch {
+            return .reschedule(reason: "the intake token could not be read", due: nil)
+        }
+        let unread = "the receiver's capabilities could not be read"
+        guard let response = try? await transport.capabilities(token: credential) else {
+            return .reschedule(reason: unread, due: nil)
+        }
+        switch response.statusCode {
+        case 200:
+            guard let capabilities = try? IntakeContextHTTP.decodeCapabilities(response.body) else {
+                return .reschedule(reason: unread, due: nil)
+            }
+            return .read(capabilities)
+        case 401, 403:
+            return .pause(.tokenRejected)
+        case 404:
+            return .pause(.routesOff)
+        case 429:
+            guard let wait = response.retryAfterSeconds else {
+                return .reschedule(reason: "the receiver rate limited this producer without stating a wait", due: nil)
+            }
+            return .reschedule(
+                reason: "the receiver asked this producer to wait \(wait) seconds",
+                due: now.addingTimeInterval(TimeInterval(wait)))
+        default:
+            return .reschedule(reason: unread, due: nil)
+        }
     }
 
     // MARK: - What one encoded operation came from

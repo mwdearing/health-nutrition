@@ -1,11 +1,9 @@
 import Foundation
 
-/// How the receiver wants a request authenticated.
+/// What the receiver says about how it authenticates.
 ///
-/// The contract states the scheme and the header rather than leaving the worker to guess, so these are
-/// read back from the capabilities document and never assembled here: a worker that hard-coded `Bearer`
-/// would keep sending after a receiver had moved to a different scheme, and every batch would come back
-/// 401 with nothing to say why.
+/// It is read and kept, not obeyed: the capabilities read needs the token itself, so the transport always sends it
+/// as `Authorization: Bearer`, and a receiver does not get to name another header.
 public struct IntakeContextAuthentication: Sendable, Equatable, Hashable {
     /// For example `bearer`.
     public let scheme: String
@@ -49,7 +47,7 @@ public struct IntakeContextCapabilities: Sendable, Equatable, Hashable {
         maxBodyBytes: Int,
         maxOperations: Int,
         authentication: IntakeContextAuthentication,
-        features: [String] = []
+        features: [String]
     ) {
         self.schema = schema
         self.supportedVersions = supportedVersions
@@ -100,8 +98,8 @@ public struct IntakeContextTransportResponse: Sendable, Equatable {
 /// `token` is passed per call rather than held by the transport, so rotating a token is the caller's
 /// decision and two batches in one run can carry different tokens.
 public protocol IntakeContextTransport: Sendable {
-    /// The receiver's current capabilities, which decide how a batch is packed.
-    func capabilities() async throws -> IntakeContextCapabilities
+    /// Reads the receiver's capabilities, which decide how a batch is packed. The route needs the token.
+    func capabilities(token: String) async throws -> IntakeContextTransportResponse
 
     /// Sends one canonical batch and reports what came back, including the status and `Retry-After`.
     ///
