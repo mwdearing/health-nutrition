@@ -93,16 +93,19 @@ final class AddTypedInputSwipeUITests: XCTestCase {
         func state() -> String { probe.exists ? (probe.value as? String ?? "no value") : "no probe" }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let speeds: [(String, XCUIGestureVelocity)] = [("fast", .fast), ("default", .default), ("slow", .slow)]
+        var speed = speeds[0]
         func drag() -> Bool {
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: speed.1, thenHoldForDuration: 0)
             return bar.waitForNonExistence(timeout: 3)
         }
-        for attempt in 1...20 {
+        for attempt in 1...36 {
+            speed = speeds[attempt % 3]
             XCTAssertTrue(tapToOpen(typeIt, until: bar), "the details form did not open")
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
             let before = state()
             let popped = drag()
-            print("DIAG-1457 attempt=\(attempt) first popped=\(popped) before=[\(before)] after=[\(state())]")
+            print("DIAG-1457 attempt=\(attempt) speed=\(speed.0) first popped=\(popped) before=[\(before)] after=[\(state())]")
             if !popped {
                 let again = state()
                 let second = drag()
