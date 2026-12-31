@@ -65,6 +65,9 @@ final class AddTypedInputSwipeUITests: XCTestCase {
         XCTAssertTrue(askedFirst || stillThere,
                       "the edge swipe popped the details form and lost the typed name without asking")
 
+        // The question itself shows the drag was recognized, and its dialog would block the steps below.
+        if askedFirst { return }
+
         // A drag that was not recognized also leaves the form up, so prove the same drag works here: with the typed
         // name erased the form is clean, and the drag must pop it (one redrag, as in the clean-form test).
         let field = app.textFields.firstMatch
