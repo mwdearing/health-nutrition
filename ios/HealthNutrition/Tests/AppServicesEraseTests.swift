@@ -143,7 +143,7 @@ final class AppServicesEraseTests: XCTestCase {
     func testEraseOrderNamesWithoutTheSystemSchedulerAreInOrder() throws {
         XCTAssertEqual(eraseNamesFromBuilderInputs(withCustomReminders: false), [
             "widget data", "saved meals", "supplements", "reminders",
-            "journal", "favorites", "recipes", "goals", "medications",
+            "relay connection", "journal", "favorites", "recipes", "goals", "medications",
         ])
     }
 
@@ -153,7 +153,7 @@ final class AppServicesEraseTests: XCTestCase {
     func testEraseOrderNamesIncludeCustomRemindersWithTheSystemScheduler() throws {
         XCTAssertEqual(eraseNamesFromBuilderInputs(withCustomReminders: true), [
             "widget data", "saved meals", "supplements", "reminders", "custom reminders", "medication reminders",
-            "journal", "favorites", "recipes", "goals", "medications",
+            "relay connection", "journal", "favorites", "recipes", "goals", "medications",
         ])
     }
 
@@ -196,6 +196,7 @@ final class AppServicesEraseTests: XCTestCase {
         let order = ConnectionsPrivacyViewModel.eraseOrder(ConnectionsPrivacyViewModel.EraseStores(
             widgets: WidgetSnapshotEraser(), savedMeals: UserDefaultsSavedMealStore(),
             supplements: UserDefaultsSupplementStackStore(), reminders: reminders,
+            relayConnection: RelayConnectionEraser(store: InMemoryRelayConnectionStore()),
             journal: try! SwiftDataJournalStore(url: directory.appendingPathComponent("journal.store")),
             favorites: try! SwiftDataFavoritesStore(url: directory.appendingPathComponent("favorites.store")),
             recipes: try! SwiftDataRecipeStore(url: directory.appendingPathComponent("recipes.store")),
@@ -228,9 +229,11 @@ final class AppServicesEraseTests: XCTestCase {
         let goals = try SwiftDataGoalStore(url: directory.appendingPathComponent("goals.store"))
         let medications = try SwiftDataMedicationStore(url: directory.appendingPathComponent("medications.store"))
 
+        let relay = RelayConnectionEraser(store: InMemoryRelayConnectionStore())
         let stores = AppServices.eraseStores(
             widgets: widgets, savedMeals: savedMeals, supplements: supplements, dailyReminders: daily,
-            customReminders: custom, medicationReminders: medicationReminders, journal: journal, favorites: favorites, recipes: recipes, goals: goals,
+            customReminders: custom, medicationReminders: medicationReminders,
+            relayConnection: relay, journal: journal, favorites: favorites, recipes: recipes, goals: goals,
             medications: medications)
 
         XCTAssertTrue(stores.widgets === widgets)
@@ -240,6 +243,7 @@ final class AppServicesEraseTests: XCTestCase {
         XCTAssertTrue(stores.reminders[0] === daily)
         XCTAssertTrue(stores.reminders[1] === custom)
         XCTAssertTrue(stores.reminders[2] === medicationReminders)
+        XCTAssertTrue(stores.relayConnection === relay)
         XCTAssertTrue(stores.journal === journal)
         XCTAssertTrue(stores.favorites === favorites)
         XCTAssertTrue(stores.recipes === recipes)

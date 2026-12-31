@@ -1,4 +1,5 @@
 import AppIntents
+import NutritionJournal
 import SwiftUI
 
 /// The HealthNutrition app.
@@ -26,7 +27,8 @@ struct HealthNutritionApp: App {
     }
 
     private static func wireServices() throws -> AppServices {
-        let made = try AppServices.make(reminderScheduler: SystemReminderScheduler())
+        let made = try AppServices.make(
+            reminderScheduler: SystemReminderScheduler(), relayConnectionStore: KeychainRelayConnectionStore())
         AppServicesRegistry.register(made)
         widgetSnapshots.start(today: made.today, isErasing: { made.connections.isErasing })
         WatchSessionTransport.shared.onReady = { WatchSnapshotSender.shared.transportBecameReady() }

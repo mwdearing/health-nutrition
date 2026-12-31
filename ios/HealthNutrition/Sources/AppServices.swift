@@ -98,7 +98,8 @@ final class AppServices {
         reminderScheduler: ReminderScheduling,
         productService: (any CommunityProductServicing)? = nil,
         accountServiceOverride: CommunityAccountServicing? = nil,
-        widgetSnapshotEraser: WidgetSnapshotEraser
+        widgetSnapshotEraser: WidgetSnapshotEraser,
+        relayConnectionStore: any RelayConnectionStore
     ) {
         self.displayPreferences = displayPreferences
         let community = Self.makeCommunity()
@@ -182,6 +183,7 @@ final class AppServices {
                 widgets: widgetSnapshotEraser, savedMeals: savedMealStore, supplements: supplementSchedules,
                 dailyReminders: reminderEraser, customReminders: customReminderEraser,
                 medicationReminders: medicationReminderEraser,
+                relayConnection: RelayConnectionEraser(store: relayConnectionStore),
                 journal: journalStore, favorites: favoritesStore, recipes: recipeStore, goals: goalStore,
                 medications: medicationStore))
         // One gate for the Health delivery worker and Erase all data: the erase holds it while it runs, so no
@@ -382,6 +384,7 @@ final class AppServices {
         widgets: WidgetSnapshotEraser, savedMeals: UserDefaultsSavedMealStore,
         supplements: UserDefaultsSupplementStackStore, dailyReminders: ReminderEraser,
         customReminders: CustomReminderEraser?, medicationReminders: MedicationReminderEraser? = nil,
+        relayConnection: RelayConnectionEraser,
         journal: SwiftDataJournalStore, favorites: SwiftDataFavoritesStore,
         recipes: SwiftDataRecipeStore, goals: SwiftDataGoalStore, medications: SwiftDataMedicationStore
     ) -> ConnectionsPrivacyViewModel.EraseStores {
@@ -389,7 +392,7 @@ final class AppServices {
             + (medicationReminders.map { [$0] } ?? [])
         return ConnectionsPrivacyViewModel.EraseStores(
             widgets: widgets, savedMeals: savedMeals, supplements: supplements, reminders: reminders,
-            journal: journal, favorites: favorites, recipes: recipes, goals: goals, medications: medications)
+            relayConnection: relayConnection, journal: journal, favorites: favorites, recipes: recipes, goals: goals, medications: medications)
     }
 
     /// The custom-reminder side of a scheduler, when it takes custom reminders. The system scheduler does; a fake may not.
@@ -422,7 +425,9 @@ final class AppServices {
         reminderScheduler: ReminderScheduling,
         productService: (any CommunityProductServicing)? = nil,
         accountServiceOverride: CommunityAccountServicing? = nil,
-        widgetSnapshotEraser: WidgetSnapshotEraser = WidgetSnapshotEraser()
+        widgetSnapshotEraser: WidgetSnapshotEraser = WidgetSnapshotEraser(),
+        // The app passes the Keychain store. Tests run unsigned, where the Keychain refuses every call.
+        relayConnectionStore: any RelayConnectionStore = InMemoryRelayConnectionStore()
     ) throws -> AppServices {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         // Which destinations the journal queues work for.
@@ -477,7 +482,8 @@ final class AppServices {
             journalStore: journalStore, favoritesStore: favoritesStore, recipeStore: recipeStore,
             goalStore: goalStore, medicationStore: medicationStore, displayPreferences: displayPreferences,
             reminderScheduler: reminderScheduler, productService: productService,
-            accountServiceOverride: accountServiceOverride, widgetSnapshotEraser: widgetSnapshotEraser)
+            accountServiceOverride: accountServiceOverride, widgetSnapshotEraser: widgetSnapshotEraser,
+            relayConnectionStore: relayConnectionStore)
     }
 
     /// Which store file failed to open at startup, so the failure screen names the right one.

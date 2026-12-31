@@ -338,14 +338,15 @@ final class ConnectionsPrivacyEraseTests: XCTestCase {
         let recipes = OrderedEraser("recipes", log)
         let goals = OrderedEraser("goals", log)
         let medications = OrderedEraser("medications", log)
+        let relay = OrderedEraser("relay connection", log)
 
         let order = ConnectionsPrivacyViewModel.eraseOrder(ConnectionsPrivacyViewModel.EraseStores(
             widgets: widgets, savedMeals: savedMeals, supplements: supplements,
-            reminders: [daily, custom], journal: journal, favorites: favorites, recipes: recipes, goals: goals,
+            reminders: [daily, custom], relayConnection: relay, journal: journal, favorites: favorites, recipes: recipes, goals: goals,
             medications: medications))
 
         let expected: [JournalErasing] = [
-            widgets, savedMeals, supplements, daily, custom, journal, favorites, recipes, goals, medications,
+            widgets, savedMeals, supplements, daily, custom, relay, journal, favorites, recipes, goals, medications,
         ]
         XCTAssertEqual(order.count, expected.count)
         for (actual, wanted) in zip(order, expected) {
@@ -379,6 +380,7 @@ final class ConnectionsPrivacyEraseTests: XCTestCase {
             widgets: OrderedEraser("widget data", log), savedMeals: OrderedEraser("saved meals", log),
             supplements: OrderedEraser("supplements", log),
             reminders: [OrderedEraser("reminders", log), OrderedEraser("custom reminders", log)],
+            relayConnection: OrderedEraser("relay connection", log),
             journal: OrderedEraser("journal", log), favorites: OrderedEraser("favorites", log),
             recipes: OrderedEraser("recipes", log), goals: OrderedEraser("goals", log),
             medications: OrderedEraser("medications", log)))
@@ -388,7 +390,7 @@ final class ConnectionsPrivacyEraseTests: XCTestCase {
         XCTAssertTrue(erased)
         XCTAssertEqual(log.names, [
             "widget data", "saved meals", "supplements", "reminders", "custom reminders",
-            "journal", "favorites", "recipes", "goals", "medications",
+            "relay connection", "journal", "favorites", "recipes", "goals", "medications",
         ])
     }
 
