@@ -31,6 +31,7 @@ final class LogSupplementWiringTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: UserDefaultsSupplementStackStore.takenKey)
         }
         let services = try AppServices.make(
+            relayConnectionStore: InMemoryRelayConnectionStore(),
             directory: directory, displayPreferences: UserDefaultsDisplayPreferences(defaults: suite),
             reminderScheduler: RecordingReminderScheduler())
         try services.favoritesStore.add(favorite)

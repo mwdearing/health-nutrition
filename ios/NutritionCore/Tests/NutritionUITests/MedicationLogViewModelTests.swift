@@ -373,12 +373,13 @@ final class MedicationLogViewModelTests: XCTestCase {
     // MARK: - Erase all data
 
     func testTheEraseOrderEndsWithTheMedicationStore() {
-        let names = ["widget data", "saved meals", "supplements", "reminders", "journal", "favorites", "recipes", "goals"]
+        let names = ["widget data", "saved meals", "supplements", "reminders", "relay connection", "journal", "favorites", "recipes", "goals"]
         let erasers = names.map(MedicationEraseProbe.init)
         let medications = MedicationEraseProbe("medications")
         let order = ConnectionsPrivacyViewModel.eraseOrder(ConnectionsPrivacyViewModel.EraseStores(
             widgets: erasers[0], savedMeals: erasers[1], supplements: erasers[2], reminders: [erasers[3]],
-            journal: erasers[4], favorites: erasers[5], recipes: erasers[6], goals: erasers[7],
+            relayConnection: erasers[4], journal: erasers[5], favorites: erasers[6], recipes: erasers[7],
+            goals: erasers[8],
             medications: medications))
         XCTAssertEqual(order.map(\.erasureName), names + ["medications"])
         XCTAssertTrue(order.last === medications)

@@ -785,6 +785,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         public let savedMeals: JournalErasing
         public let supplements: JournalErasing
         public let reminders: [JournalErasing]
+        /// The relay receiver's address and token. Erased before the journal.
+        public let relayConnection: JournalErasing
         public let journal: JournalErasing
         public let favorites: JournalErasing
         public let recipes: JournalErasing
@@ -794,13 +796,15 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
 
         public init(
             widgets: JournalErasing, savedMeals: JournalErasing, supplements: JournalErasing,
-            reminders: [JournalErasing], journal: JournalErasing, favorites: JournalErasing, recipes: JournalErasing,
+            reminders: [JournalErasing], relayConnection: JournalErasing, journal: JournalErasing,
+            favorites: JournalErasing, recipes: JournalErasing,
             goals: JournalErasing, medications: JournalErasing
         ) {
             self.widgets = widgets
             self.savedMeals = savedMeals
             self.supplements = supplements
             self.reminders = reminders
+            self.relayConnection = relayConnection
             self.journal = journal
             self.favorites = favorites
             self.recipes = recipes
@@ -813,7 +817,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     /// publish announced before the erase lands after it, and journal after the lists it does not depend on.
     public static func eraseOrder(_ stores: EraseStores) -> [JournalErasing] {
         [stores.widgets, stores.savedMeals, stores.supplements] + stores.reminders
-            + [stores.journal, stores.favorites, stores.recipes, stores.goals, stores.medications]
+            + [stores.relayConnection, stores.journal, stores.favorites, stores.recipes, stores.goals, stores.medications]
     }
 
     /// Puts the display preferences back to their defaults and republishes that state, so the screen

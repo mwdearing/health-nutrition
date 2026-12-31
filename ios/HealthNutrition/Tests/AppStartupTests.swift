@@ -1,3 +1,4 @@
+import NutritionJournal
 import Foundation
 import XCTest
 
@@ -27,7 +28,7 @@ final class AppStartupTests: XCTestCase {
         let startup = AppStartup(open: {
             attempts += 1
             if attempts == 1 { throw AppServices.StoreStartupError.journal(CocoaError(.fileLocking)) }
-            return try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+            return try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
         })
         XCTAssertNil(startup.services)
         XCTAssertNotNil(startup.failure)
@@ -50,7 +51,7 @@ final class AppStartupTests: XCTestCase {
         let launch = OpenOnce(open: {
             calls += 1
             if calls == 1 { throw AppServices.StoreStartupError.journal(CocoaError(.fileLocking)) }
-            return try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+            return try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
         })
         XCTAssertThrowsError(try launch.open())
         let first = try launch.open()

@@ -25,6 +25,7 @@ final class WidgetSnapshotPublisherTests: XCTestCase {
             UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         }
         let services = try AppServices.make(
+            relayConnectionStore: InMemoryRelayConnectionStore(),
             directory: directory.appendingPathComponent("app", isDirectory: true),
             displayPreferences: UserDefaultsDisplayPreferences(defaults: suite),
             reminderScheduler: RecordingReminderScheduler(),

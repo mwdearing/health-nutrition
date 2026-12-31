@@ -37,7 +37,7 @@ final class AppleHealthDeliveryTests: XCTestCase {
             .appendingPathComponent("AppleHealthDeliveryTests", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler())
+        return try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler())
     }
 
     private func worker(_ services: AppServices, writer: RecordingWriter) -> HealthKitDeliveryWorker {

@@ -17,7 +17,7 @@ let seededIntakeIDs = [
 /// The caller makes the directory and removes it when its test ends, before this runs, so a throw here cannot leak it.
 @MainActor
 func makeSeededAppServices(directory: URL, productService: (any CommunityProductServicing)? = nil) throws -> AppServices {
-    let services = try AppServices.make(directory: directory, reminderScheduler: RecordingReminderScheduler(), productService: productService)
+    let services = try AppServices.make(relayConnectionStore: InMemoryRelayConnectionStore(), directory: directory, reminderScheduler: RecordingReminderScheduler(), productService: productService)
     let start = Calendar.current.startOfDay(for: Date())
     let zone = TimeZone.current.identifier
     // Protein is known only when the entry carries its product's facts, so the oats carry them.
