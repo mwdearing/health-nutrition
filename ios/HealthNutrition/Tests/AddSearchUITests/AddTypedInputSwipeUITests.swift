@@ -77,56 +77,38 @@ final class AddTypedInputSwipeUITests: XCTestCase {
 
     /// The gate must switch off only while there is typed input: on a clean details form the edge drag
     /// still pops back to Add, so the gesture is known to work again once the form is clean.
+    /// #1457 diagnostic, not for merge: drags a clean details form 20 times and prints the gesture's state around
+    /// each drag, so a missed drag shows whether the gesture was off.
     func testEdgeSwipeBackStillWorksOnACleanDetailsForm() throws {
         let app = XCUIApplication()
+        app.launchArguments += ["-popGateProbe"]
         app.launch()
 
         let getStarted = app.buttons["Get started"]
         if getStarted.waitForExistence(timeout: 5) { getStarted.tap() }
-
-        let addCandidates = app.buttons.matching(NSPredicate(format: "label == %@", "Add food, drink, or supplement"))
-        let deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !addCandidates.allElementsBoundByIndex.contains(where: { $0.exists && $0.isHittable }) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        }
-        addCandidates.allElementsBoundByIndex.first(where: { $0.exists && $0.isHittable })?.tap()
-
-        let typeIt = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Type it in")).firstMatch
-        XCTAssertTrue(typeIt.waitForExistence(timeout: 10), "the Type it in tile is not on Add")
-        typeIt.tap()
-
-        XCTAssertTrue(app.navigationBars["Log entry"].waitForExistence(timeout: 10), "the details form did not open")
-        // The push animation must finish before the drag: a drag that starts while the form is still sliding in
-        // does not pop it. Wait until the form's own Back button is hittable, then let the transition settle.
-        let formBack = app.navigationBars["Log entry"].buttons["BackButton"]
-        let settle = Date().addingTimeInterval(10)
-        while Date() < settle, !(formBack.exists && formBack.isHittable) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        // Fail with the reason, not by dragging anyway: a drag on a form whose Back never became hittable says nothing (#866).
-        guard formBack.exists && formBack.isHittable else {
-            XCTFail("the details form's Back button never became hittable, so the edge drag was not attempted. Element tree: \(app.debugDescription)")
-            return
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        // #930 diagnostic: state of the form and of the recognizer just before the drag, logged to the test output.
-        print("DIAG-930 before drag1 backHittable=\(formBack.isHittable) barExists=\(app.navigationBars["Log entry"].exists) tree=\(app.debugDescription.prefix(4000))")
+        let typeIt = app.buttons["Type it in"]
+        XCTAssertTrue(openAddScreen(in: app, until: typeIt), "Add did not open")
+        let bar = app.navigationBars["Log entry"]
+        let probe = app.descendants(matching: .any)["popGateProbe"]
+        func state() -> String { probe.exists ? (probe.value as? String ?? "no value") : "no probe" }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        print("DIAG-930 after drag1 barExists=\(app.navigationBars["Log entry"].exists) typeItExists=\(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Type it in")).firstMatch.exists)")
-
-        // The pop itself: back on Add, the Type it in tile is on screen again.
-        let typeItAgain = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Type it in")).firstMatch
-        // XCTest's synthetic left-edge drag is occasionally not recognized as an edge pan: in repeat runs 1 of 12 and 2 of 8
-        // first drags left the form up with the gesture enabled, and the same drag again popped it at once (#930). So a
-        // form still on screen after the first drag gets one more identical drag. If the gate were wrongly switching the
-        // gesture off, both drags would fail and so would this test.
-        if !typeItAgain.waitForExistence(timeout: 3), app.navigationBars["Log entry"].exists {
+        func drag() -> Bool {
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            return bar.waitForNonExistence(timeout: 3)
         }
-        if !typeItAgain.waitForExistence(timeout: 10) {
-            XCTFail("a clean details form did not pop back to Add on an edge swipe. Element tree: \(app.debugDescription)")
+        for attempt in 1...20 {
+            XCTAssertTrue(tapToOpen(typeIt, until: bar), "the details form did not open")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            let before = state()
+            let popped = drag()
+            print("DIAG-1457 attempt=\(attempt) first popped=\(popped) before=[\(before)] after=[\(state())]")
+            if !popped {
+                let again = state()
+                let second = drag()
+                print("DIAG-1457 attempt=\(attempt) second popped=\(second) before=[\(again)]")
+                if !second { bar.buttons["BackButton"].tap() }
+            }
         }
     }
 }

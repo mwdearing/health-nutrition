@@ -87,8 +87,37 @@ enum PopGateRegistry {
     }
 }
 
+#if DEBUG
+/// #1457 diagnostic: an accessibility element that reports the gesture's state at the moment a UI test reads it.
+private final class PopGateProbeView: UIView {
+    weak var controller: PopGateController?
+
+    override var accessibilityValue: String? {
+        get {
+            let recognizer = controller?.navigationController?.interactivePopGestureRecognizer
+            return "enabled=\(recognizer.map { $0.isEnabled ? "1" : "0" } ?? "none") "
+                + "blocked=\(controller?.blocked == true ? "1" : "0")"
+        }
+        set {}
+    }
+}
+
+private let popGateProbeRequested = ProcessInfo.processInfo.arguments.contains("-popGateProbe")
+#endif
+
 final class PopGateController: UIViewController {
     var blocked = false
+
+    #if DEBUG
+    override func loadView() {
+        guard popGateProbeRequested else { return super.loadView() }
+        let probe = PopGateProbeView()
+        probe.controller = self
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "popGateProbe"
+        view = probe
+    }
+    #endif
     private weak var registeredNav: UINavigationController?
 
     /// Whether this gate is part of `screen`: a child of its view controller, or in its view.
@@ -160,7 +189,12 @@ struct PopGestureGate: UIViewControllerRepresentable {
 extension View {
     /// Blocks the edge swipe-back while `blocked` is true.
     func blocksEdgeSwipeBack(while blocked: Bool) -> some View {
-        background(PopGestureGate(blocked: blocked).frame(width: 0, height: 0))
+        #if DEBUG
+        let side: CGFloat = popGateProbeRequested ? 8 : 0
+        #else
+        let side: CGFloat = 0
+        #endif
+        return background(PopGestureGate(blocked: blocked).frame(width: side, height: side))
     }
 }
 #else
