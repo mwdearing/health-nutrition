@@ -89,16 +89,18 @@ struct USDAProductNameSearch: ProductNameSearching {
     }
 
     static func product(from food: USDAFood) -> LookedUpProduct {
-        LookedUpProduct(
+        // The serving is carried in the unit USDA states it in. The Add form converts it for a US reader and
+        // stores the source unit, so no inexact quotient is ever stored.
+        let amount = food.isVolume ? food.servingMilliliters : food.servingGrams
+        let unit: MeasureUnit = food.isVolume ? .mL : .g
+        return LookedUpProduct(
             barcode: "",
             name: food.description,
             brand: food.brand,
-            basis: .per100g,
+            basis: food.isVolume ? .per100ml : .per100g,
             nutrients: food.nutrientsPer100g,
             attribution: ProductAttribution(source: catalogOrigin, text: attributionText, url: attributionURL),
-            // The serving is carried in grams, exactly as USDA states it. The Add form converts it to ounces for a
-            // US reader and stores the grams, so no inexact ounce quotient is ever stored.
-            serving: food.servingGrams.map { ServingDefinition(quantity: $0, unit: .g, text: food.servingText) }
+            serving: amount.map { ServingDefinition(quantity: $0, unit: unit, text: food.servingText) }
                 ?? food.servingText.map { ServingDefinition(quantity: nil, unit: nil, text: $0) },
             version: nil,
             sourceID: String(food.fdcId))
