@@ -66,7 +66,8 @@ public protocol RecipeStore: AnyObject, Sendable {
 /// A store that keeps no receipts refuses a recipe restore, so a recipe is never written without the record that
 /// undo would need.
 extension RecipeStore {
-    public func hasRecipe(id: String) throws -> Bool { try !versions(of: id).isEmpty }
+    /// A store that cannot see deletions says it knows every id, so a restore never brings a deleted recipe back.
+    public func hasRecipe(id: String) throws -> Bool { true }
     public func recordRecipeRestoreReceipt(_ receipt: String, recipeIDs: [String]) throws {
         throw JournalImportError.corrupt("this recipe store keeps no restore receipt")
     }

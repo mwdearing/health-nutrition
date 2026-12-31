@@ -500,6 +500,8 @@ public enum JournalImporter {
         }
         if hasSecondPhase {
             var savedMealsWritten = false
+            // Set once the recipe receipt is this run's own, so a rollback never acts on a finished restore's receipt.
+            var recipesStarted = false
             do {
                 // Goals first, add-only and write-ahead: the goals this restore will set are recorded under its receipt
                 // before the first is written, so a stop after the record can be finished or undone from the record.
@@ -539,6 +541,7 @@ public enum JournalImporter {
                     if try recipesTarget.recipeRestoreReceipt(digest)?.done == true {
                         try recipesTarget.removeRecipeRestoreReceipt(digest)
                     }
+                    recipesStarted = true
                     try addMissingRecipes(plan, into: recipesTarget, receipt: digest)
                 }
                 // Saved meals first: a replace of an empty list can be written again, so a resume after a stop
@@ -618,7 +621,7 @@ public enum JournalImporter {
                     throw JournalImportError.partialRestore(retainedIntakes: 0, retainedTombstones: 0)
                 }
                 // Recipes: only the ones this run wrote, and only while unchanged. One that stays keeps the receipt and flag.
-                if let recipesTarget {
+                if let recipesTarget, recipesStarted {
                     let kept: Int
                     do {
                         kept = try undoRecipes(plan, in: recipesTarget, receipt: digest)
