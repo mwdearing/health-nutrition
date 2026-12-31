@@ -102,7 +102,7 @@ public struct RelayLinkProjectionQueueNone: RelayLinkProjectionQueue {
 ///
 /// **Called once per batch, not once per run.** A token is a credential the connection refreshes, and a run
 /// that captured one at initialization would keep sending a value that expired partway through — every
-/// later batch refused with a 401, and its operations parked for a reason that was already stale. Asking
+/// later batch refused with a 401, and delivery paused over a token that was already replaced. Asking
 /// per batch costs nothing and is what lets one run straddle a rotation.
 ///
 /// Throwing is part of the contract: a connection that cannot mint a token has not sent anything, so the
@@ -1023,13 +1023,17 @@ public struct RelayDeliveryWorker: Sendable {
             return RelayBatchResult(
                 deliveries: prepared.deliveries + delivered, stopsTheRun: false)
         case 401:
-            // The token is refused. Retrying cannot mint a new one, and every later batch would be refused
-            // the same way, so the run stops and these operations are parked until someone re-arms them.
-            let refused = await result(
-                of: ready, now: now, stopsTheRun: true,
-                refused: "the receiver rejected the intake token, so nothing was delivered")
-            return RelayBatchResult(
-                deliveries: prepared.deliveries + refused.deliveries, stopsTheRun: true)
+            // The token is refused, and every later batch would be refused the same way, so the run stops.
+            // **Delivery pauses; nothing is parked or recorded.** The operations are sound, and a new token
+            // sends them on a later run, as for a 401 on the capabilities read. The receiver refused before
+            // reading the body, so what this request recorded is released, as for a 429.
+            release(prepared)
+            let paused = ready.map {
+                RelayDelivery(
+                    intakeID: $0.intakeID,
+                    outcome: .paused(operationID: $0.operationID, reason: .tokenRejected))
+            }
+            return RelayBatchResult(deliveries: prepared.deliveries + paused, stopsTheRun: true)
         case 429:
             // **A rate limit stops the run.** The receiver is telling this producer to send less, and the
             // other batches of this run are more of exactly what it just asked for of it — including the

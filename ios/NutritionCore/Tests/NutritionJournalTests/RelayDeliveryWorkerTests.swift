@@ -581,9 +581,9 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(next, when.addingTimeInterval(60))
     }
 
-    /// A 401 stops the run: every later batch would be refused the same way, so one cause is reported
-    /// rather than one refusal per batch, and the operations are parked until someone re-arms them.
-    func testA401StopsTheRunParksTheOperationsAndReportsTheRestAsUnattempted() async throws {
+    /// A 401 stops the run: every later batch would be refused the same way. It pauses delivery and records
+    /// nothing, so a new token sends the same operations.
+    func testA401StopsTheRunPausesAndReportsTheRestAsUnattempted() async throws {
         // One operation per batch, so there is a later batch for the stop to prevent.
         let (store, transport, worker) = try makeWorker(capabilities: Self.capabilities(maxOperations: 1))
         try store.create(sampleIntake(id: intakeID), components: components(), product: nil, now: when)
@@ -594,39 +594,31 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         let outcomes = await worker.runOnce(now: when)
 
         XCTAssertEqual(transport.sendCallCount, 1, "the run stops after the first refused batch")
-        let rejected = outcomes.compactMap { outcome -> RelayDeliveryOutcome? in
-            guard case .needsAttention(_, let reason) = outcome, reason.contains("token") else { return nil }
-            return outcome
-        }
-        XCTAssertEqual(rejected.count, 1, "one refusal, one cause: \(outcomes)")
+        XCTAssertEqual(
+            outcomes.filter {
+                if case .paused(_, .tokenRejected) = $0 { return true } else { return false }
+            }.count, 1, "\(outcomes)")
         XCTAssertEqual(
             outcomes.filter { if case .notAttempted = $0 { return true } else { return false } }.count, 2)
-        let attempted = try XCTUnwrap(
-            outcomes.compactMap { outcome -> String? in
-                guard case .needsAttention(let id, _) = outcome else { return nil }
-                return id
-            }.first)
-        let operation = try XCTUnwrap(try pendingRelay(store).first { $0.operationID == attempted })
-        XCTAssertEqual(operation.attempts, 1)
-        XCTAssertNil(operation.nextAttemptAt, "a refused token is not retried until it is re-armed")
+        for operation in try pendingRelay(store) {
+            XCTAssertEqual(operation.attempts, 0, "a refused token is not a failed attempt")
+            XCTAssertNil(operation.nextAttemptAt)
+        }
     }
 
-    /// A rejected token is parked, so the next run sends nothing and says why.
-    func testAParkedTokenIsNotSentAgainOnTheNextRun() async throws {
+    /// Nothing is parked for a refused token, so the next run sends the operation with no re-arm.
+    func testAPausedTokenIsSentAgainOnTheNextRun() async throws {
         let (store, transport, worker) = try makeWorker()
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
-        transport.answer(.init(
-            statusCode: 401))
+        transport.answer(.init(statusCode: 401))
         _ = await worker.runOnce(now: when)
         transport.reset()
+        transport.answerEverythingAccepted()
 
-        let outcomes = await worker.runOnce(now: when.addingTimeInterval(86_400))
+        _ = await worker.runOnce(now: when.addingTimeInterval(1))
 
-        XCTAssertEqual(transport.sendCallCount, 0, "a refused token is not worth another attempt")
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("the parked reason is reported again, got \(outcomes)")
-        }
-        XCTAssertTrue(reason.contains("token"), reason)
+        XCTAssertEqual(transport.sendCallCount, 1)
+        XCTAssertTrue(try pendingRelay(store).isEmpty, "the operation was delivered")
     }
 
     /// A 403 and a 400 are permanent for the operations of that batch: the payload or the producer binding
@@ -1525,8 +1517,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
     }
 
     /// A rejected token on the head of a split stops there. Every batch carries the same credential, so
-    /// sending the tail is one more request the receiver refuses for the same reason, and it would park
-    /// those operations against a token already known to be bad.
+    /// sending the tail is one more request the receiver refuses for the same reason.
     func testA401OnTheHeadOfASplitBatchStopsBeforeTheTailIsSent() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(id: intakeID), components: components(), product: nil, now: when)
@@ -1545,9 +1536,9 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         XCTAssertEqual(
             outcomes.filter { if case .notAttempted = $0 { return true } else { return false } }.count, 2,
             "the tail is reported as unattempted: \(outcomes)")
-        let parked = try pendingRelay(store).filter { $0.operationID != ordered[0] }
+        let tail = try pendingRelay(store).filter { $0.operationID != ordered[0] }
         XCTAssertEqual(
-            parked.filter { $0.attempts == 0 }.count, 2,
+            tail.filter { $0.attempts == 0 }.count, 2,
             "an operation that was never sent is not recorded as a failed attempt")
     }
 
