@@ -29,10 +29,17 @@ final class HCaptchaProvider: CommunityCaptcha {
 
     func token() async throws -> String {
         let siteKey = self.siteKey
-        return try await withCheckedThrowingContinuation { continuation in
-            let once = ResumeOnce(continuation)
+        let once = ResumeOnce()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                once.begin(continuation)
+                Task { @MainActor in
+                    HCaptchaProvider.present(siteKey: siteKey, once: once)
+                }
+            }
+        } onCancel: {
             Task { @MainActor in
-                HCaptchaProvider.present(siteKey: siteKey, once: once)
+                once.finish(.failure(CancellationError()))
             }
         }
     }
@@ -41,6 +48,8 @@ final class HCaptchaProvider: CommunityCaptcha {
     /// reports, and the web view the SDK adds to the screen is removed when it ends.
     @MainActor
     private static func present(siteKey: String, once: ResumeOnce) {
+        // A request cancelled before this ran shows nothing.
+        guard !once.isFinished else { return }
         guard let top = topViewController() else {
             once.finish(.failure(CommunityError.captcha))
             return
@@ -89,9 +98,17 @@ private final class ResumeOnce: @unchecked Sendable {
     private var continuation: CheckedContinuation<String, Error>?
     private var challenge: HCaptcha?
     private var webView: WKWebView?
+    /// The first report. It is kept so that one arriving before `begin`, a cancellation, is not lost.
+    private var outcome: Result<String, Error>?
 
-    init(_ continuation: CheckedContinuation<String, Error>) {
-        self.continuation = continuation
+    var isFinished: Bool { lock.withLock { outcome != nil } }
+
+    func begin(_ continuation: CheckedContinuation<String, Error>) {
+        let early = lock.withLock { () -> Result<String, Error>? in
+            if outcome == nil { self.continuation = continuation }
+            return outcome
+        }
+        if let early { continuation.resume(with: early) }
     }
 
     func hold(_ challenge: HCaptcha) {
@@ -106,6 +123,7 @@ private final class ResumeOnce: @unchecked Sendable {
         let ended = lock.withLock { () -> (CheckedContinuation<String, Error>?, WKWebView?) in
             let pending = continuation
             let shown = webView
+            if outcome == nil { outcome = result }
             continuation = nil
             challenge = nil
             webView = nil
