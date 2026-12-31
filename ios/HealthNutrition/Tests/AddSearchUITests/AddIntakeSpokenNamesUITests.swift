@@ -49,8 +49,8 @@ final class AddIntakeSpokenNamesUITests: XCTestCase {
     }
 
     /// Opens Add and then "Type it in", the path to the form with the amount field. The Add and "Type it in" taps
-    /// wait for their targets to be hittable, and the form's own "Log entry" bar confirms it opened, with one more tap on "Type it in"
-    /// if that tap was dropped during Add's presentation; a tap that lands mid-animation otherwise leaves no form to query.
+    /// wait for their targets to be hittable, and the form's own "Log entry" bar confirms it opened (see
+    /// `tapToOpen`); a tap that lands mid-animation otherwise leaves no form to query.
     private func openTypedInEntryForm(_ app: XCUIApplication) throws {
         let getStarted = app.buttons["Get started"]
         if getStarted.waitForExistence(timeout: 5) { getStarted.tap() }
@@ -58,23 +58,7 @@ final class AddIntakeSpokenNamesUITests: XCTestCase {
         // tap, which otherwise leaves Add closed and "Type it in" never on screen.
         let typeIt = app.buttons["Type it in"]
         guard openAddScreen(in: app, until: typeIt) else { return XCTFail("Add did not open to Type it in") }
-        let typeItReady = waitUntil(timeout: 20) { typeIt.exists && typeIt.isHittable }
-        guard typeItReady else { return XCTFail("Type it in is not tappable on Add") }
-        typeIt.tap()
-        let form = app.navigationBars["Log entry"]
-        // Retry only when the form is still absent and "Type it in" is still hittable; re-checking
-        // the form right before the tap keeps a slow but successful open from a second tap.
-        if !form.waitForExistence(timeout: 10), !form.exists, typeIt.exists, typeIt.isHittable { typeIt.tap() }
-        XCTAssertTrue(form.waitForExistence(timeout: 20), "the typed-in entry form did not open")
-    }
-
-    /// Polls `condition` until it holds or `timeout` seconds pass; true when it held.
-    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        return condition()
+        XCTAssertTrue(
+            tapToOpen(typeIt, until: app.navigationBars["Log entry"]), "the typed-in entry form did not open")
     }
 }

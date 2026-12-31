@@ -141,7 +141,9 @@ final class AddSearchRowUITests: XCTestCase {
         if getStarted.waitForExistence(timeout: 5) { getStarted.tap() }
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", entryName)).firstMatch
         guard row.waitForExistence(timeout: 10) else { return }
-        row.tap()
+        // Swiping before the entry screen is up scrolls Today instead, and Delete entry is never found.
+        XCTAssertTrue(
+            tapToOpen(row, until: app.navigationBars["Entry"]), "teardown: the logged entry did not open")
         let delete = app.buttons["Delete entry"]
         var swipes = 0
         while !(delete.exists && delete.isHittable) && swipes < 5 {
