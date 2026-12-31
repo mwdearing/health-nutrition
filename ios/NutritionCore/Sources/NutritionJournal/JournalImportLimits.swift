@@ -38,6 +38,18 @@ public struct JournalImportLimits: Sendable, Equatable {
         try consume(root["goals"], from: &remaining)
         try consume(root["medications"], from: &remaining)
         try consume(root["medication_doses"], from: &remaining)
+        try consume(root["recipes"], from: &remaining)
+        for recipeItem in root["recipes"] as? [Any] ?? [] {
+            guard let versions = (recipeItem as? [String: Any])?["versions"] as? [Any] else { continue }
+            try consume(versions.count, from: &remaining)
+            for versionItem in versions {
+                guard let ingredients = (versionItem as? [String: Any])?["ingredients"] as? [Any] else { continue }
+                try consume(ingredients.count, from: &remaining)
+                for ingredient in ingredients {
+                    try consume((ingredient as? [String: Any])?["nutrients"], from: &remaining)
+                }
+            }
+        }
 
         guard let intakes = root["intakes"] as? [Any] else { return }
         for intakeItem in intakes {

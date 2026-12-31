@@ -189,7 +189,7 @@ final class AppServices {
         let healthKitDeliveryGate = DeliveryRunGate()
         connections = ConnectionsPrivacyViewModel(goals: goalStore,
             store: journalStore, favorites: favoritesStore, savedMeals: savedMealStore, medications: medicationStore,
-            appVersion: Self.appVersion,
+            recipes: recipeStore, appVersion: Self.appVersion,
             erasers: erasers,
             preferences: displayPreferences,
             beforeErase: {
