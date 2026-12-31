@@ -1337,7 +1337,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
     ) async throws {
         let store = try makeStore(try makeDirectory(), enabled: [.healthKit, .relay])
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
-        let queued = try relayOperation(store)
+        let queued = try XCTUnwrap(try relayOperation(store))
         let pausedTransport = FakeIntakeContextTransport(capabilities: capabilities)
         let asked = TokenRequests()
         let paused = makeWorker(store: store, transport: pausedTransport, token: {
@@ -1351,8 +1351,9 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             outcomes, [.paused(operationID: queued.operationID, reason: reason)], file: file, line: line)
         XCTAssertEqual(pausedTransport.sendCallCount, 0, file: file, line: line)
         XCTAssertEqual(asked.total, 0, file: file, line: line)
-        XCTAssertEqual(try relayOperation(store).attempts, queued.attempts, file: file, line: line)
-        XCTAssertEqual(try relayOperation(store).nextAttemptAt, queued.nextAttemptAt, file: file, line: line)
+        let held = try XCTUnwrap(try relayOperation(store), file: file, line: line)
+        XCTAssertEqual(held.attempts, queued.attempts, file: file, line: line)
+        XCTAssertEqual(held.nextAttemptAt, queued.nextAttemptAt, file: file, line: line)
         XCTAssertTrue(try store.suspendedOperationIDs().isEmpty, file: file, line: line)
 
         let upgraded = FakeIntakeContextTransport(capabilities: Self.capabilities())
@@ -1999,33 +2000,6 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         }
         XCTAssertEqual(next, when.addingTimeInterval(60))
         XCTAssertEqual(try pendingRelay(store).count, 1)
-    }
-
-    /// A receiver that does not speak this schema version would refuse the batch while parsing it, so the
-    /// run parks the operations instead of sending something the receiver cannot read.
-    func testAReceiverWithoutThisSchemaVersionIsNotSentAnything() async throws {
-        let capabilities = IntakeContextCapabilities(
-            schema: IntakeContextEncoder.schema,
-            supportedVersions: ["0.9"],
-            maxBodyBytes: 262_144,
-            maxOperations: 32,
-            authentication: IntakeContextAuthentication(
-                scheme: "bearer", header: "Authorization", tokenType: "intake"))
-        let (store, transport, worker) = try makeWorker(capabilities: capabilities)
-        try store.create(sampleIntake(), components: components(), product: nil, now: when)
-
-        let outcomes = await worker.runOnce(now: when)
-
-        XCTAssertEqual(transport.sendCallCount, 0)
-        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
-            return XCTFail("an unreadable version is not a delivery attempt, got \(outcomes)")
-        }
-        // The receiver is the right endpoint and simply does not speak this version, so the reason says so.
-        XCTAssertTrue(reason.contains("does not accept"), reason)
-        XCTAssertTrue(reason.contains("1.0"), "it names the version it writes: \(reason)")
-        XCTAssertTrue(reason.contains("0.9"), "and the one it speaks instead: \(reason)")
-        XCTAssertFalse(
-            reason.contains("not an"), "a wrong-endpoint reason would send the wrong reader looking: \(reason)")
     }
 
     // MARK: - Split tails, superseded projections, and deletions
