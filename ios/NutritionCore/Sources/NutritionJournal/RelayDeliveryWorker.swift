@@ -466,35 +466,25 @@ public struct RelayDeliveryWorker: Sendable {
             await settle(deferred, into: &outcomes)
             return outcomes
         }
-        // **Both halves of the contract name are checked, and each has its own reason.** A receiver whose
-        // `schema` is not ours is not a receiver of this contract at all — it may well speak a
-        // compatible-looking version of something else — so its `supported_versions` says nothing about
-        // whether it accepts our payloads. Checking the version alone would read that other endpoint's list
-        // as agreement and send.
-        //
-        // The two are reported differently because they are different problems: one is a wrong endpoint,
-        // the other is the right endpoint at a version this build does not speak. Either way the operations
-        // are parked rather than retried, because retrying cannot change what a receiver understands, and
-        // both are configuration facts a person settles rather than failures of the operations themselves.
-        let mismatch: String?
-        if capabilities.schema != IntakeContextEncoder.schema {
-            mismatch =
-                "the receiver is not an \(IntakeContextEncoder.schema) endpoint: it answered schema "
-                + "\"\(capabilities.schema)\""
-        } else if !capabilities.supports(schemaVersion: IntakeContextEncoder.schemaVersion) {
-            mismatch =
-                "the receiver does not accept \(IntakeContextEncoder.schema) "
-                + "\(IntakeContextEncoder.schemaVersion); it supports "
-                + capabilities.supportedVersions.joined(separator: ", ")
-        } else {
-            mismatch = nil
-        }
-        if let mismatch {
-            for item in sendable {
-                outcomes.append(await park(item, reason: mismatch, now: now))
-            }
+        // **A receiver that cannot take what this build sends pauses delivery; it parks nothing.** The
+        // operations are sound, and the receiver may be upgraded, so nothing is recorded against them and
+        // the next run asks again. See `RelayNegotiation`.
+        let deliverable: [RelayEncodedOperation]
+        switch RelayNegotiation(capabilities) {
+        case .paused(let reason):
+            outcomes.append(contentsOf: sendable.map { .paused(operationID: $0.operationID, reason: reason) })
             await settle(deferred, into: &outcomes)
             return outcomes
+        case .ready(let sendsLinkProjections):
+            // Link-only changes wait in their own queue for a receiver that takes them. Upserts and deletes
+            // never come after one within a run, so holding them back delays nothing else.
+            deliverable = sendable.filter { item in
+                guard !sendsLinkProjections, case .projection = item.origin else { return true }
+                outcomes.append(.paused(
+                    operationID: item.operationID,
+                    reason: .missingFeatures([RelayNegotiation.linkProjectionFeature])))
+                return false
+            }
         }
         var stopped = false
         // What the sends of this run left unresolved, by intake. Kept apart from `blocking`: that map holds
@@ -505,7 +495,7 @@ public struct RelayDeliveryWorker: Sendable {
         // Batches are built only from the sendable prefixes, and every batch is filtered again before it
         // goes: a previous batch, or a split half of one, may have left an intake unresolved, and the
         // receiver never accepted that operation, so its later revisions cannot go now.
-        for batch in Self.batches(sendable, capabilities: capabilities, encoder: encoder) {
+        for batch in Self.batches(deliverable, capabilities: capabilities, encoder: encoder) {
             var candidates: [RelayEncodedOperation] = []
             for item in batch {
                 if let blocker = held[item.intakeID] {
@@ -545,7 +535,7 @@ public struct RelayDeliveryWorker: Sendable {
             // Whatever the run never reached is reported as unattempted rather than quietly dropped, so a
             // run that stopped on a rejected token or a rate limit says which operations it did not try.
             let reported = Set(outcomes.map(\.operationID))
-            for item in sendable where !reported.contains(item.operationID) {
+            for item in deliverable where !reported.contains(item.operationID) {
                 outcomes.append(.notAttempted(
                     operationID: item.operationID,
                     reason: "the run stopped when the receiver asked this producer to stop"))

@@ -40,7 +40,7 @@ public struct IntakeContextCapabilities: Sendable, Equatable, Hashable {
     /// The most operations one batch may carry.
     public let maxOperations: Int
     public let authentication: IntakeContextAuthentication
-    /// Optional behavior flags, read as text because this module acts on none of them yet.
+    /// Behavior flags, read as text so an unknown one is kept. `RelayNegotiation` acts on them.
     public let features: [String]
 
     public init(

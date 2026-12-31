@@ -186,12 +186,17 @@ public enum RelayDeliveryOutcome: Sendable, Equatable {
     /// Nothing was sent for it and it is untouched: a run that stops on a rejected token says so rather
     /// than reporting a delivery it did not attempt.
     case notAttempted(operationID: String, reason: String)
+    /// The receiver cannot take this operation as it stands, so it was not sent and nothing about it was
+    /// recorded: no attempt, no backoff, no suspension. It stays due, and a later run sends it once the
+    /// capabilities allow.
+    case paused(operationID: String, reason: RelayNegotiation.PauseReason)
 
     /// True when this operation is finished with and must not hold up the next one for its intake.
     public var isResolved: Bool {
         switch self {
         case .delivered, .superseded: return true
-        case .needsAttention, .retryScheduled, .notDue, .blocked, .notAcknowledged, .notAttempted:
+        case .needsAttention, .retryScheduled, .notDue, .blocked, .notAcknowledged, .notAttempted,
+             .paused:
             return false
         }
     }
@@ -201,7 +206,8 @@ public enum RelayDeliveryOutcome: Sendable, Equatable {
         switch self {
         case .delivered(let id, _, _), .superseded(let id, _), .needsAttention(let id, _),
              .retryScheduled(let id, _, _), .notDue(let id, _), .blocked(let id, _),
-             .notAcknowledged(let id, _), .notAttempted(let id, _):
+             .notAcknowledged(let id, _), .notAttempted(let id, _),
+             .paused(let id, _):
             return id
         }
     }
