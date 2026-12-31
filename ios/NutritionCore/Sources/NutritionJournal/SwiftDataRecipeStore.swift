@@ -192,6 +192,30 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
         try context.save()
     }
 
+    // MARK: Undoing an import
+
+    /// Removes a recipe an import added, rows and all, so a re-import does not meet a tombstone (#746). It removes
+    /// only when the stored recipe is still exactly `versions`: a recipe with a new, changed or unreadable version,
+    /// or one the person has deleted since, is left as it is. Returns whether it was removed.
+    @discardableResult
+    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion]) throws -> Bool {
+        guard let id = versions.first?.recipeID, versions.allSatisfy({ $0.recipeID == id }) else { return false }
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let context = ModelContext(try openContainer())
+        let tombstones = try context.fetch(FetchDescriptor<RecipeTombstoneRecord>(
+            predicate: #Predicate<RecipeTombstoneRecord> { $0.recipeID == id }))
+        let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>(
+            predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == id },
+            sortBy: [SortDescriptor(\.number)]))
+        guard tombstones.isEmpty, rows.count == versions.count,
+              rows.compactMap({ try? Self.decode($0) }) == versions.sorted(by: { $0.number < $1.number })
+        else { return false }
+        for row in rows { context.delete(row) }
+        try context.save()
+        return true
+    }
+
     // MARK: Erasing
 
     public var erasureName: String { "recipes" }

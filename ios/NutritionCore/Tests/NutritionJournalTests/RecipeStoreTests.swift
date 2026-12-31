@@ -38,6 +38,28 @@ final class RecipeStoreTests: XCTestCase {
         XCTAssertEqual(try store.version(recipeID: "recipe-1", number: 1)?.title, "Oat bake")
     }
 
+    func testAnUnchangedImportedRecipeIsRemovedAndCanBeAddedAgain() throws {
+        let store = try SwiftDataRecipeStore(url: try makeRecipeStoreURL(self))
+        let versions = [sampleVersion(), sampleVersion(number: 2, title: "Oat bake, richer")]
+        for version in versions { try store.saveNewVersion(version) }
+        XCTAssertTrue(try store.removeRecipeIfUnchanged(versions))
+        XCTAssertTrue(try store.versions(of: "recipe-1").isEmpty)
+        XCTAssertNoThrow(try store.saveNewVersion(sampleVersion()))
+    }
+
+    func testARecipeChangedOrDeletedSinceTheImportIsKept() throws {
+        let store = try SwiftDataRecipeStore(url: try makeRecipeStoreURL(self))
+        try store.saveNewVersion(sampleVersion())
+        try store.saveNewVersion(sampleVersion(number: 2, title: "Mine now"))
+        XCTAssertFalse(try store.removeRecipeIfUnchanged([sampleVersion()]))
+        XCTAssertFalse(try store.removeRecipeIfUnchanged(
+            [sampleVersion(), sampleVersion(number: 2, title: "As imported")]))
+        try store.deleteRecipe(id: "recipe-1")
+        XCTAssertFalse(try store.removeRecipeIfUnchanged(
+            [sampleVersion(), sampleVersion(number: 2, title: "Mine now")]))
+        XCTAssertEqual(try store.versions(of: "recipe-1").count, 2)
+    }
+
     func testInvalidVersionIsNotSaved() throws {
         let store = try SwiftDataRecipeStore(url: try makeRecipeStoreURL(self))
         XCTAssertThrowsError(try store.saveNewVersion(sampleVersion(yield: .servings(0))))
