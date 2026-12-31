@@ -109,21 +109,19 @@ final class AddTypedInputSwipeUITests: XCTestCase {
             return
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        // #930 diagnostic: state of the form and of the recognizer just before the drag, logged to the test output.
-        print("DIAG-930 before drag1 backHittable=\(formBack.isHittable) barExists=\(app.navigationBars["Log entry"].exists) tree=\(app.debugDescription.prefix(4000))")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        print("DIAG-930 after drag1 barExists=\(app.navigationBars["Log entry"].exists) typeItExists=\(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Type it in")).firstMatch.exists)")
+        // A slow drag: XCTest's synthetic left-edge drag is sometimes not recognized as an edge pan at higher speeds.
+        // Measured on CI with the gesture enabled (#1457): 7 of 32 fast drags and 2 of 12 default ones were missed,
+        // and 0 of 12 slow ones.
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
 
         // The pop itself: back on Add, the Type it in tile is on screen again.
         let typeItAgain = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Type it in")).firstMatch
-        // XCTest's synthetic left-edge drag is occasionally not recognized as an edge pan: in repeat runs 1 of 12 and 2 of 8
-        // first drags left the form up with the gesture enabled, and the same drag again popped it at once (#930). So a
-        // form still on screen after the first drag gets one more identical drag. If the gate were wrongly switching the
-        // gesture off, both drags would fail and so would this test.
+        // A form still on screen after the first drag gets one more identical drag. If the gate were wrongly switching
+        // the gesture off, both drags would fail and so would this test.
         if !typeItAgain.waitForExistence(timeout: 3), app.navigationBars["Log entry"].exists {
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
         }
         if !typeItAgain.waitForExistence(timeout: 10) {
             XCTFail("a clean details form did not pop back to Add on an edge swipe. Element tree: \(app.debugDescription)")
