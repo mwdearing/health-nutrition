@@ -23,7 +23,9 @@ public enum IntakeContextHTTP {
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
         guard let date = formatter.date(from: text) else { return nil }
         let wait = date.timeIntervalSince(now).rounded(.up)
-        return Int(min(max(wait, 0), Double(IntakeContextTransportResponse.longestWaitSeconds)))
+        let longest = IntakeContextTransportResponse.longestWaitSeconds
+        if wait <= 0 { return 0 }
+        return wait < TimeInterval(longest) ? Int(wait) : longest
     }
 
     public struct MalformedCapabilities: Error, Equatable {
