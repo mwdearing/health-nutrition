@@ -1,0 +1,148 @@
+import Combine
+import Foundation
+import NutritionJournal
+
+/// Connect, status and disconnect for the relay receiver. No screen shows it yet, and nothing here sends.
+///
+/// No message, state or error carries the token or the address. A typed token is cleared once it is saved, and
+/// kept after a failed save so the person can try again.
+@MainActor
+public final class RelayConnectionViewModel: ObservableObject {
+    public enum State: Equatable, Sendable {
+        case notConnected
+        case connected
+        case paused(RelayNegotiation.PauseReason)
+        /// The stored connection could not be read, which says nothing about whether there is one.
+        case unreadable
+    }
+
+    static let invalidTokenMessage = "That is not a receiver token. Copy the whole token and try again."
+    static let invalidAddressMessage = "Enter the receiver's address. It has to start with https://."
+    static let busyMessage = "Your data is being erased or restored. Try again when that finishes."
+    static let sendRunningMessage = "Data is being sent right now, so nothing was changed. Try again."
+    static let saveFailedMessage = "The connection could not be saved. Sending is off."
+    static let removeFailedMessage = "Sending is off, but the token is still on this phone. Try again."
+
+    @Published public var addressInput = ""
+    @Published public var tokenInput = ""
+    @Published public private(set) var state = State.notConnected
+    @Published public private(set) var errorMessage: String?
+    @Published public private(set) var isWorking = false
+    /// A removal failed, so Disconnect stays on offer although sending is already off.
+    @Published public private(set) var tokenMayRemain = false
+
+    /// True while Erase all data or a restore runs. Set by the app once the model that knows is built.
+    public var isBusy: @MainActor () -> Bool = { false }
+
+    private let link: RelayLink
+    private let gate: DeliveryRunGate
+    private let waitSeconds: TimeInterval
+    private let pauseReason: () -> RelayNegotiation.PauseReason?
+
+    public init(
+        link: RelayLink, gate: DeliveryRunGate,
+        waitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds,
+        pauseReason: @escaping () -> RelayNegotiation.PauseReason? = { nil }
+    ) {
+        self.link = link
+        self.gate = gate
+        self.waitSeconds = waitSeconds
+        self.pauseReason = pauseReason
+    }
+
+    public var statusMessage: String {
+        switch state {
+        case .notConnected:
+            return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
+        case .connected: return "Connected."
+        case .unreadable: return "The saved connection can't be read right now. Try again."
+        case .paused(.tokenRejected): return "Paused. The receiver refused the token. Enter a new one."
+        case .paused(.routesOff):
+            return "Paused. The receiver is not accepting meal data. Check the address and the receiver's settings."
+        case .paused(.otherContract): return "Paused. The receiver uses a different data format."
+        case .paused(.unsupportedVersion): return "Paused. The receiver does not accept this app's data version."
+        case .paused(.missingFeatures): return "Paused. The receiver is missing something this app needs."
+        }
+    }
+
+    public func refresh() {
+        do {
+            guard try link.activeConnection() != nil else {
+                state = .notConnected
+                return
+            }
+            state = pauseReason().map(State.paused) ?? .connected
+        } catch {
+            state = .unreadable
+        }
+    }
+
+    /// After Erase all data reached the stores, whether or not all of them erased: nothing typed or reported
+    /// before it stays on screen, and a connection the erase could not remove is still offered for removal.
+    public func afterErase(leftBehind: [String]) {
+        addressInput = ""
+        tokenInput = ""
+        errorMessage = nil
+        tokenMayRemain = leftBehind.contains(RelayConnectionEraser.name)
+        refresh()
+    }
+
+    public func connect() async {
+        let connection: RelayConnection
+        do {
+            connection = try RelayConnection(address: addressInput, token: RelayIntakeToken(tokenInput))
+        } catch RelayConnectionError.invalidToken {
+            errorMessage = Self.invalidTokenMessage
+            return
+        } catch {
+            errorMessage = Self.invalidAddressMessage
+            return
+        }
+        await change(failure: Self.saveFailedMessage) {
+            try link.connect(connection)
+            tokenInput = ""
+            tokenMayRemain = false
+        }
+    }
+
+    public func disconnect() async {
+        await change(failure: Self.removeFailedMessage) {
+            do {
+                try link.disconnect()
+                tokenMayRemain = false
+            } catch {
+                tokenMayRemain = true
+                throw error
+            }
+        }
+    }
+
+    /// Changes the stored connection while holding the relay gate, so no run is using it. A run still going
+    /// after the wait leaves everything as it was.
+    private func change(failure: String, _ write: () throws -> Void) async {
+        guard !isWorking else { return }
+        guard !isBusy() else {
+            errorMessage = Self.busyMessage
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
+        guard let hold = await gate.pause(upTo: waitSeconds) else {
+            errorMessage = Self.sendRunningMessage
+            return
+        }
+        // Asked again: an erase or a restore may have started during the wait.
+        if isBusy() {
+            errorMessage = Self.busyMessage
+        } else {
+            do {
+                try write()
+                errorMessage = nil
+            } catch {
+                errorMessage = failure
+            }
+            refresh()
+        }
+        await gate.resume(hold)
+    }
+}

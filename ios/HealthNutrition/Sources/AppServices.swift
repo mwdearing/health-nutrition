@@ -33,6 +33,8 @@ final class AppServices {
     /// The Connections and privacy screen. It reads the same stores and, for its "Erase all data"
     /// action, holds all four as erasers, so one action empties every file the app keeps.
     let connections: ConnectionsPrivacyViewModel
+    /// The relay receiver's connection. No screen shows it yet.
+    let relayConnectionModel: RelayConnectionViewModel
     /// The Daily goals screen, reached from the Library screen's Connections section.
     let goals: GoalsViewModel
     /// The Medication log screens, reached from the Library while its Settings switch is on.
@@ -175,6 +177,8 @@ final class AppServices {
                 store: store, scheduler: scheduling, erasures: reminderErasures)
         }
         let medicationSweep = medicationReminderEraser
+        // One link for the eraser and the connection model, so both see the same consent.
+        let relayLink = RelayLink(connections: relayConnectionStore, consent: UserDefaultsRelayConsentStore())
         // The order the stores are erased in, and so the order their failures are listed in. The widget eraser runs
         // first so no publish announced before the erase can land after it. The reminder readback is not in this
         // list: it runs after the stores.
@@ -183,8 +187,7 @@ final class AppServices {
                 widgets: widgetSnapshotEraser, savedMeals: savedMealStore, supplements: supplementSchedules,
                 dailyReminders: reminderEraser, customReminders: customReminderEraser,
                 medicationReminders: medicationReminderEraser,
-                relayConnection: RelayConnectionEraser(
-                    store: relayConnectionStore, consent: UserDefaultsRelayConsentStore()),
+                relayConnection: RelayConnectionEraser(link: relayLink),
                 journal: journalStore, favorites: favoritesStore, recipes: recipeStore, goals: goalStore,
                 medications: medicationStore))
         // One gate for the Health delivery worker and Erase all data: the erase holds it while it runs, so no
@@ -192,6 +195,8 @@ final class AppServices {
         let healthKitDeliveryGate = DeliveryRunGate()
         // The relay worker, when it is registered, takes this gate, so an erase also stops a relay run.
         let relayDeliveryGate = DeliveryRunGate()
+        let relayConnectionModel = RelayConnectionViewModel(link: relayLink, gate: relayDeliveryGate)
+        self.relayConnectionModel = relayConnectionModel
         connections = ConnectionsPrivacyViewModel(goals: goalStore,
             store: journalStore, favorites: favoritesStore, savedMeals: savedMealStore, medications: medicationStore,
             appVersion: Self.appVersion,
@@ -215,6 +220,7 @@ final class AppServices {
                 savedMeals.load()
                 savedMeals.clearUndo()
             },
+            afterErase: { leftBehind in relayConnectionModel.afterErase(leftBehind: leftBehind) },
             eraseLocalAccount: {
                 guard let account else { return }
                 try await account.discardLocalSession()
@@ -228,6 +234,8 @@ final class AppServices {
                 return names
             },
             deliveryGate: healthKitDeliveryGate, relayDeliveryGate: relayDeliveryGate)
+        let privacy = connections
+        relayConnectionModel.isBusy = { !privacy.canExport }
         let openFoodFacts = OpenFoodFactsProductLookup(
             client: OpenFoodFactsClient(appVersion: Self.appVersion))
         barcodeLookup = Self.makeBarcodeLookup(community: community, account: account)

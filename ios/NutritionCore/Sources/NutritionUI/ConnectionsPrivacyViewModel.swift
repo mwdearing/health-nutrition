@@ -314,6 +314,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     private let erasers: [JournalErasing]
     private let beforeErase: @MainActor () -> Void
     private let afterSuccessfulErase: @MainActor () -> Void
+    /// Runs after every erase that reached the stores, with the names of what is still on the phone.
+    private let afterErase: @MainActor ([String]) -> Void
     /// Forgets an optional community session on this device; the default keeps account-free builds standalone.
     private let eraseLocalAccount: () async throws -> Void
     /// Reads back the system's pending reminder requests after the reminder erasers ran, and names each kind of
@@ -384,6 +386,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         preferences: DisplayPreferencesWriting = InMemoryDisplayPreferences(),
         beforeErase: @escaping @MainActor () -> Void = {},
         afterSuccessfulErase: @escaping @MainActor () -> Void = {},
+        afterErase: @escaping @MainActor ([String]) -> Void = { _ in },
         eraseLocalAccount: @escaping () async throws -> Void = {},
         remindersStillPending: @escaping () async -> [String] = { [] },
         importWaitSeconds: TimeInterval = ConnectionsPrivacyViewModel.eraseWaitsForImportSeconds,
@@ -405,6 +408,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         self.erasers = erasers
         self.beforeErase = beforeErase
         self.afterSuccessfulErase = afterSuccessfulErase
+        self.afterErase = afterErase
         self.eraseLocalAccount = eraseLocalAccount
         self.remindersStillPending = remindersStillPending
         self.importWaitSeconds = importWaitSeconds
@@ -744,6 +748,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         resolveDeferredImportEffectsAfterErase(journalEraseSucceeded: journalEraseSucceeded)
         eraseGeneration += 1
         if !failed { afterSuccessfulErase() }
+        afterErase(leftBehind)
         return !failed
     }
 

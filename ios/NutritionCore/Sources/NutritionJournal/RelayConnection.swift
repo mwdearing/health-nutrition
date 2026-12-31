@@ -239,11 +239,16 @@ public struct RelayLink: Sendable {
 
 /// Erase all data's eraser for the relay connection.
 public final class RelayConnectionEraser: JournalErasing {
-    public let erasureName = "relay connection"
+    public static let name = "relay connection"
+    public let erasureName = RelayConnectionEraser.name
     private let link: RelayLink
 
-    public init(store: any RelayConnectionStore, consent: any RelayConsentStore) {
-        link = RelayLink(connections: store, consent: consent)
+    public init(link: RelayLink) {
+        self.link = link
+    }
+
+    public convenience init(store: any RelayConnectionStore, consent: any RelayConsentStore) {
+        self.init(link: RelayLink(connections: store, consent: consent))
     }
 
     public func eraseAll() throws {
