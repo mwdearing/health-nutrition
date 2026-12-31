@@ -119,9 +119,7 @@ public struct KeychainRelayConnectionStore: RelayConnectionStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else { throw RelayConnectionError.storage }
-        return try StoredRelayConnection.decode(data)
+        return try Self.decodeLoadResult(status: status, data: item as? Data)
     }
 
     public func save(_ connection: RelayConnection) throws {
@@ -131,8 +129,7 @@ public struct KeychainRelayConnectionStore: RelayConnectionStore {
         let update = SecItemUpdate(
             baseQuery() as CFDictionary,
             [kSecValueData as String: data, kSecAttrAccessible as String: accessible] as CFDictionary)
-        if update == errSecSuccess { return }
-        guard update == errSecItemNotFound else { throw RelayConnectionError.storage }
+        guard try Self.needsAdd(afterUpdate: update) else { return }
         var item = baseQuery()
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = accessible
@@ -141,6 +138,25 @@ public struct KeychainRelayConnectionStore: RelayConnectionStore {
 
     public func clear() throws {
         let status = SecItemDelete(baseQuery() as CFDictionary)
+        try Self.validateDeleteStatus(status)
+    }
+
+    static func decodeLoadResult(status: OSStatus, data: Data?) throws -> RelayConnection? {
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data else { throw RelayConnectionError.storage }
+        return try StoredRelayConnection.decode(data)
+    }
+
+    /// Whether the item has to be added because there was none to update.
+    static func needsAdd(afterUpdate status: OSStatus) throws -> Bool {
+        switch status {
+        case errSecSuccess: return false
+        case errSecItemNotFound: return true
+        default: throw RelayConnectionError.storage
+        }
+    }
+
+    static func validateDeleteStatus(_ status: OSStatus) throws {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw RelayConnectionError.storage }
     }
 

@@ -149,10 +149,14 @@ not change mailbox delivery.
 A capabilities read that fails sends nothing and reschedules every operation: a guess at the limits would
 produce the very 413 this run exists to avoid.
 
+The read needs the intake token, sent as `Authorization: Bearer`. A 401 or 403 pauses delivery
+(`tokenRejected`) and a 404 pauses it (`routesOff`): nothing was offered, so nothing is recorded or parked. A 429
+reschedules for the `Retry-After` it states.
+
 **A receiver this build cannot deliver to pauses delivery.** The `schema` must be
 `healthrelay.intake-context`, the listed versions must include the one this build writes, and the features
-must include `upsert` and `delete` (`RelayNegotiation`). When any of these fails, the run sends nothing, asks
-for no token, and reports each sendable operation as `paused` with the reason. Nothing is recorded against
+must include `upsert` and `delete` (`RelayNegotiation`). When any of these fails, the run sends nothing, asks for the token only
+to read the capabilities, and reports each sendable operation as `paused` with the reason. Nothing is recorded against
 those operations: no attempt, no backoff, no suspension. The next run asks again, so an upgraded receiver
 gets everything that was waiting.
 
@@ -163,7 +167,7 @@ reported as `paused` and stay in their queue.
 | Injected | Why |
 |---|---|
 | `IntakeContextTransport` | the journal module holds no networking, and the delivery rules are tested against a fake rather than a receiver |
-| the intake token, **asked once per batch** | a token is a credential the connection refreshes. Capturing one at initialization would leave every batch after a mid-run rotation carrying a value that had already expired, each refused 401 and each parking its work against a stale reason. A provider that cannot mint one reschedules the batch: nothing was sent, so nothing is parked |
+| the intake token, **asked once for the capabilities read and once per batch** | a token is a credential the connection refreshes. Capturing one at initialization would leave every batch after a mid-run rotation carrying a value that had already expired, each refused 401 and each parking its work against a stale reason. A provider that cannot mint one reschedules the batch: nothing was sent, so nothing is parked |
 | `IntakeContextEncoder` | the digests and the canonical bytes are the contract's, and the encoder is the only thing that computes them |
 | `RelayLinkProjectionQueue` | a link projection has no outbox row, so the queue that offered it is told what became of it and owns where it waits |
 | the link snapshot | the journal does not know which samples exist; that is the writer's knowledge. The default is no links, which the contract reads as "nothing linked yet" |

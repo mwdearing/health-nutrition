@@ -13,6 +13,10 @@ public enum RelayNegotiation: Sendable, Equatable {
         case unsupportedVersion(supported: [String])
         /// Features this build cannot deliver without, in the order they are listed in `requiredFeatures`.
         case missingFeatures([String])
+        /// The receiver refused the token when asked what it accepts, so nothing was offered to it.
+        case tokenRejected
+        /// The intake routes are not there: the receiver has them turned off, or the address is wrong.
+        case routesOff
     }
 
     /// The operations every queue can hold.

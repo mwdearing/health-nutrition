@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(Security)
+import Security
+#endif
 @testable import NutritionJournal
 
 final class RelayConnectionTests: XCTestCase {
@@ -77,4 +80,20 @@ final class RelayConnectionTests: XCTestCase {
 
         XCTAssertNil(try store.load())
     }
+
+#if canImport(Security)
+    func testKeychainStatusesMapWithoutTouchingTheKeychain() throws {
+        typealias Store = KeychainRelayConnectionStore
+        XCTAssertNil(try Store.decodeLoadResult(status: errSecItemNotFound, data: nil))
+        XCTAssertThrowsError(try Store.decodeLoadResult(status: errSecSuccess, data: nil))
+        XCTAssertThrowsError(try Store.decodeLoadResult(status: errSecInteractionNotAllowed, data: nil))
+        let data = try StoredRelayConnection.encode(connection())
+        XCTAssertEqual(try Store.decodeLoadResult(status: errSecSuccess, data: data), try connection())
+        XCTAssertFalse(try Store.needsAdd(afterUpdate: errSecSuccess))
+        XCTAssertTrue(try Store.needsAdd(afterUpdate: errSecItemNotFound))
+        XCTAssertThrowsError(try Store.needsAdd(afterUpdate: errSecInteractionNotAllowed))
+        XCTAssertNoThrow(try Store.validateDeleteStatus(errSecItemNotFound))
+        XCTAssertThrowsError(try Store.validateDeleteStatus(errSecInteractionNotAllowed))
+    }
+#endif
 }
