@@ -279,7 +279,7 @@ final class JournalImportMedicationsTests: XCTestCase {
         XCTAssertThrowsError(try importFile(data, into: try medicationStore())) { error in
             XCTAssertEqual(
                 error as? JournalImportError,
-                .malformed("$.medication_doses[0] has extra, which the version 10 schema does not define"))
+                .malformed("$.medication_doses[0] has extra, which the version 11 schema does not define"))
         }
     }
 
@@ -288,7 +288,7 @@ final class JournalImportMedicationsTests: XCTestCase {
         XCTAssertThrowsError(try importFile(data, into: try medicationStore())) { error in
             XCTAssertEqual(
                 error as? JournalImportError,
-                .malformed("$ is missing medication_doses, which the version 10 schema requires"))
+                .malformed("$ is missing medication_doses, which the version 11 schema requires"))
         }
     }
 

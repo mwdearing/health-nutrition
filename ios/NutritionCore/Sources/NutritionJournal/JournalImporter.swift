@@ -30,7 +30,7 @@ public enum JournalImportError: Error, Sendable, Equatable {
     /// rows from the restore that may remain; no entry content or underlying store error is exposed.
     /// The counts are what this file's entries still hold in the journal; nil when the journal could not be read, so the
     /// count is unknown rather than zero.
-    case partialRestore(retainedIntakes: Int?, retainedTombstones: Int?)
+    case partialRestore(retainedIntakes: Int?, retainedTombstones: Int?, retainedRecipes: Int = 0)
     /// A write failed after the journal was written, and the undo put everything back. Nothing from the file remains.
     case rolledBack
 }
@@ -57,9 +57,12 @@ public struct JournalImportSummary: Sendable, Equatable {
     public var medications: Int
     /// Doses written, for a dose whose identifier the device did not hold and whose medication it holds.
     public var medicationDoses: Int
+    /// Recipes written, for a recipe the device did not know. A recipe already there, or deleted there, is not counted.
+    public var recipes: Int
 
     public init(intakes: Int, revisions: Int, tombstones: Int, favorites: Int, products: Int, savedMeals: Int = 0,
-                keptOutOfLibrary: Int = 0, goals: Int = 0, medications: Int = 0, medicationDoses: Int = 0) {
+                keptOutOfLibrary: Int = 0, goals: Int = 0, medications: Int = 0, medicationDoses: Int = 0,
+                recipes: Int = 0) {
         self.intakes = intakes
         self.revisions = revisions
         self.tombstones = tombstones
@@ -70,6 +73,7 @@ public struct JournalImportSummary: Sendable, Equatable {
         self.goals = goals
         self.medications = medications
         self.medicationDoses = medicationDoses
+        self.recipes = recipes
     }
 }
 
@@ -176,6 +180,20 @@ enum JournalImportV9Keys {
     ]
 }
 
+/// The keys each object in a version 11 export has, taken from `contracts/journal-export/v11.schema.json`.
+///
+/// Version 11 is version 10 with `recipes` at the root: each recipe with every version of it.
+enum JournalImportV11Keys {
+    static let root: Set<String> = JournalImportV9Keys.root.union(["recipes"])
+    static let recipe: Set<String> = ["recipe_id", "versions"]
+    static let version: Set<String> = ["number", "title", "notes", "created_at", "yield", "ingredients"]
+    static let yield: Set<String> = ["kind", "amount", "unit"]
+    static let ingredient: Set<String> = [
+        "ingredient_id", "name", "amount", "unit", "basis_unit", "density", "source_note", "nutrients",
+    ]
+    static let nutrient: Set<String> = ["nutrient", "state", "amount", "unit"]
+}
+
 /// Version 6 is version 5 with `logged_units` at the root: the unit each spoon, cup or fluid-ounce component was
 /// logged in. Every other object is as it was in version 5.
 enum JournalImportV6Keys {
@@ -227,7 +245,7 @@ public enum JournalImporter {
     public static func importExport(
         _ data: Data, into store: JournalStore, favorites: FavoritesStore?,
         savedMeals: JournalSavedMealsStore? = nil, goals: GoalStore? = nil, medications: MedicationStore? = nil,
-        limits: JournalImportLimits = .default
+        recipes: RecipeStore? = nil, limits: JournalImportLimits = .default
     ) throws -> JournalImportSummary {
         try limits.validate(data)
         let document = try readDocument(data)
@@ -281,6 +299,18 @@ public enum JournalImporter {
             }
             medicationsTarget = medications
         }
+        // And for recipes, from version 11.
+        let recipesTarget: RecipeStore?
+        if plan.recipes.isEmpty {
+            recipesTarget = nil
+        } else {
+            guard let recipes else {
+                throw JournalImportError.corrupt(
+                    "the export carries \(plan.recipes.count) recipes and no recipe store was given")
+            }
+            recipesTarget = recipes
+        }
+        var recipesWritten = 0
         // The goals this restore wrote, from any run, as the receipt's ledger holds them. Set once the goals are done.
         var goalsWritten = 0
         // The medication rows this restore wrote, from any run, as the receipt's ledger holds them. Set once they are done.
@@ -297,6 +327,7 @@ public enum JournalImporter {
         // The second phase is everything written after the journal: the saved meals, then the favorites. The
         // flag below covers it whenever it has anything to write.
         let hasSecondPhase = favoritesTarget != nil || savedMealsTarget != nil || goalsTarget != nil || medicationsTarget != nil
+            || recipesTarget != nil
         let progress = hasSecondPhase ? store as? JournalRestoreProgress : nil
         let digest = fileDigest(data)
         // A file with no entries and no deleted ones writes nothing to the journal, so a stop after its saved meals
@@ -361,12 +392,21 @@ public enum JournalImporter {
                     medicationsPending = !(planned.medications.isEmpty && planned.doses.isEmpty)
                 }
             }
-            if savedMealsWritten && favoritesWritten && !goalsPending && !medicationsPending {
+            var recipesPending = false
+            if let recipesTarget {
+                if let existing = try recipesTarget.recipeRestoreReceipt(digest) {
+                    recipesPending = !existing.done
+                } else {
+                    recipesPending = try !plannedRecipes(plan, in: recipesTarget).isEmpty
+                }
+            }
+            if savedMealsWritten && favoritesWritten && !goalsPending && !medicationsPending && !recipesPending {
                 try clearFlagAfterRestore(progress)
                 try? favoritesTarget?.removeRestoreReceipt(digest)
                 try? savedMealsTarget?.removeSavedMealsRestoreReceipt(digest)
                 try? goalsTarget?.removeGoalRestoreReceipt(digest)
                 try? medicationsTarget?.removeMedicationRestoreReceipt(digest)
+                try? recipesTarget?.removeRecipeRestoreReceipt(digest)
                 throw JournalImportError.alreadyRestored
             }
             if let savedMealsTarget, !savedMealsWritten {
@@ -413,6 +453,16 @@ public enum JournalImporter {
                     throw JournalImportError.cleanupIncomplete
                 }
             }
+            // Recipes are add-when-absent by id, under the same receipt rule as goals.
+            if let recipesTarget {
+                if try recipesTarget.recipeRestoreReceipt(digest)?.done != true {
+                    try addMissingRecipes(plan, into: recipesTarget, receipt: digest)
+                    try recipesTarget.markRecipeRestoreReceiptDone(digest)
+                }
+                do { recipesWritten = try recipesTarget.recipeRestoreReceipt(digest)?.written.count ?? 0 } catch {
+                    throw JournalImportError.cleanupIncomplete
+                }
+            }
             // A flag that outlived a finished resume would let a later import of this file write rows the
             // person deleted since, so a failure to clear it is reported rather than swallowed.
             try clearFlagAfterRestore(progress)
@@ -421,9 +471,10 @@ public enum JournalImporter {
             try? savedMealsTarget?.removeSavedMealsRestoreReceipt(digest)
             try? goalsTarget?.removeGoalRestoreReceipt(digest)
             try? medicationsTarget?.removeMedicationRestoreReceipt(digest)
+            try? recipesTarget?.removeRecipeRestoreReceipt(digest)
             return summary(
                 of: plan, goals: goalsWritten, medications: medicationsWritten.medications.count,
-                medicationDoses: medicationsWritten.doses.count)
+                medicationDoses: medicationsWritten.doses.count, recipes: recipesWritten)
         }
 
         // Saved meals are restored only into an empty list: merging a file's meals into the phone's would have
@@ -449,6 +500,8 @@ public enum JournalImporter {
         }
         if hasSecondPhase {
             var savedMealsWritten = false
+            // Set once the recipe receipt is this run's own, so a rollback never acts on a finished restore's receipt.
+            var recipesStarted = false
             do {
                 // Goals first, add-only and write-ahead: the goals this restore will set are recorded under its receipt
                 // before the first is written, so a stop after the record can be finished or undone from the record.
@@ -481,6 +534,15 @@ public enum JournalImporter {
                         try medicationsTarget.recordMedicationRestoreReceipt(digest, planned: recorded)
                     }
                     try addMissingMedications(recorded, names: plan, into: medicationsTarget, receipt: digest)
+                }
+                // Recipes, write-ahead like the goals. A receipt already marked done belongs to a finished restore of this
+                // file, so it is removed rather than undone by this run.
+                if let recipesTarget {
+                    if try recipesTarget.recipeRestoreReceipt(digest)?.done == true {
+                        try recipesTarget.removeRecipeRestoreReceipt(digest)
+                    }
+                    recipesStarted = true
+                    try addMissingRecipes(plan, into: recipesTarget, receipt: digest)
                 }
                 // Saved meals first: a replace of an empty list can be written again, so a resume after a stop
                 // between the two saves only has the favorites left to write.
@@ -558,6 +620,22 @@ public enum JournalImporter {
                     keepFlag = true
                     throw JournalImportError.partialRestore(retainedIntakes: 0, retainedTombstones: 0)
                 }
+                // Recipes: only the ones this run wrote, and only while unchanged. One that stays keeps the receipt and flag.
+                if let recipesTarget, recipesStarted {
+                    let kept: Int
+                    do {
+                        kept = try undoRecipes(plan, in: recipesTarget, receipt: digest)
+                        if kept == 0 { try recipesTarget.removeRecipeRestoreReceipt(digest) }
+                    } catch {
+                        keepFlag = true
+                        throw JournalImportError.partialRestore(retainedIntakes: 0, retainedTombstones: 0)
+                    }
+                    if kept > 0 {
+                        keepFlag = true
+                        throw JournalImportError.partialRestore(
+                            retainedIntakes: 0, retainedTombstones: 0, retainedRecipes: kept)
+                    }
+                }
                 // A saved meal the phone keeps is not a transient failure: a retry meets the same meal, so its own message stays.
                 if case JournalImportError.savedMealsNotEmpty = secondPhaseFailure { throw secondPhaseFailure }
                 // The undo ran and left nothing behind, so the person is told nothing was imported, not that the file was bad.
@@ -581,6 +659,12 @@ public enum JournalImporter {
                     throw JournalImportError.cleanupIncomplete
                 }
             }
+            if let recipesTarget {
+                try recipesTarget.markRecipeRestoreReceiptDone(digest)
+                do { recipesWritten = try recipesTarget.recipeRestoreReceipt(digest)?.written.count ?? 0 } catch {
+                    throw JournalImportError.cleanupIncomplete
+                }
+            }
             // A flag that cannot be cleared is reported rather than swallowed. It cannot start a resume over this
             // second phase: every part of it now has its receipt.
             // The restore itself is complete, so a flag that cannot be cleared is reported as its own outcome, not as a
@@ -590,10 +674,11 @@ public enum JournalImporter {
             try? savedMealsTarget?.removeSavedMealsRestoreReceipt(digest)
             try? goalsTarget?.removeGoalRestoreReceipt(digest)
             try? medicationsTarget?.removeMedicationRestoreReceipt(digest)
+            try? recipesTarget?.removeRecipeRestoreReceipt(digest)
         }
         return summary(
             of: plan, goals: goalsWritten, medications: medicationsWritten.medications.count,
-            medicationDoses: medicationsWritten.doses.count)
+            medicationDoses: medicationsWritten.doses.count, recipes: recipesWritten)
     }
 
     private static let importLock = NSLock()
@@ -624,7 +709,7 @@ public enum JournalImporter {
     }
 
     private static func summary(
-        of plan: JournalRestorePlan, goals: Int, medications: Int = 0, medicationDoses: Int = 0
+        of plan: JournalRestorePlan, goals: Int, medications: Int = 0, medicationDoses: Int = 0, recipes: Int = 0
     ) -> JournalImportSummary {
         JournalImportSummary(
             intakes: plan.entries.count,
@@ -635,7 +720,8 @@ public enum JournalImporter {
             savedMeals: plan.savedMeals.count,
             keptOutOfLibrary: plan.entries.reduce(0) { count, entry in
                 count + (plan.keptOutOfLibrary.contains(entry.intake.id) ? 1 : 0)
-            }, goals: goals, medications: medications, medicationDoses: medicationDoses)
+            }, goals: goals, medications: medications, medicationDoses: medicationDoses,
+            recipes: recipes)
     }
 
     /// Whether the journal holds any intake, live or deleted.
@@ -705,7 +791,7 @@ public enum JournalImporter {
     static func validateShape(_ root: [String: Any], version: Int) throws {
         let provenanceKeys = version >= 2 ? JournalImportV2Keys.provenance : JournalImportV1Keys.provenance
         let revisionKeys = version >= 3 ? JournalImportV3Keys.revision : JournalImportV1Keys.revision
-        let rootKeys = version >= 9 ? JournalImportV9Keys.root : version >= 8 ? JournalImportV8Keys.root : version >= 6 ? JournalImportV6Keys.root : version >= 5 ? JournalImportV5Keys.root : version >= 4 ? JournalImportV4Keys.root : JournalImportV1Keys.root
+        let rootKeys = version >= 11 ? JournalImportV11Keys.root : version >= 9 ? JournalImportV9Keys.root : version >= 8 ? JournalImportV8Keys.root : version >= 6 ? JournalImportV6Keys.root : version >= 5 ? JournalImportV5Keys.root : version >= 4 ? JournalImportV4Keys.root : JournalImportV1Keys.root
         try checkObject(root, keys: rootKeys, path: "$", version: version)
         try checkMinimumLengthOne(root, keys: ["app_version"], path: "$", version: version)
         for (index, item) in try objects(root["intakes"], path: "$.intakes").enumerated() {
@@ -787,6 +873,7 @@ public enum JournalImporter {
                 try checkMinimumLengthOne(dose, keys: ["id", "medication_id", "time_zone"], path: path, version: version)
             }
         }
+        if version >= 11 { try checkRecipes(root["recipes"], version: version) }
         if version >= 6 {
             for (index, item) in try objects(root["logged_units"], path: "$.logged_units").enumerated() {
                 let path = "$.logged_units[\(index)]"
@@ -828,6 +915,37 @@ public enum JournalImporter {
             let provenance = try object(item, path: path)
             try checkObject(provenance, keys: provenanceKeys, path: path, version: version)
             try checkProvenanceMinimumLengths(provenance, path: path, version: version)
+        }
+    }
+
+    private static func checkRecipes(_ value: Any?, version: Int) throws {
+        for (index, item) in try objects(value, path: "$.recipes").enumerated() {
+            let path = "$.recipes[\(index)]"
+            let recipe = try object(item, path: path)
+            try checkObject(recipe, keys: JournalImportV11Keys.recipe, path: path, version: version)
+            try checkMinimumLengthOne(recipe, keys: ["recipe_id"], path: path, version: version)
+            for (versionIndex, versionItem) in try objects(recipe["versions"], path: "\(path).versions").enumerated() {
+                let versionPath = "\(path).versions[\(versionIndex)]"
+                let fields = try object(versionItem, path: versionPath)
+                try checkObject(fields, keys: JournalImportV11Keys.version, path: versionPath, version: version)
+                try checkObject(
+                    try object(fields["yield"] ?? NSNull(), path: "\(versionPath).yield"),
+                    keys: JournalImportV11Keys.yield, path: "\(versionPath).yield", version: version)
+                let ingredients = try objects(fields["ingredients"], path: "\(versionPath).ingredients")
+                for (ingredientIndex, ingredientItem) in ingredients.enumerated() {
+                    let ingredientPath = "\(versionPath).ingredients[\(ingredientIndex)]"
+                    let ingredient = try object(ingredientItem, path: ingredientPath)
+                    try checkObject(
+                        ingredient, keys: JournalImportV11Keys.ingredient, path: ingredientPath, version: version)
+                    let nutrients = try objects(ingredient["nutrients"], path: "\(ingredientPath).nutrients")
+                    for (nutrientIndex, nutrient) in nutrients.enumerated() {
+                        let nutrientPath = "\(ingredientPath).nutrients[\(nutrientIndex)]"
+                        try checkObject(
+                            try object(nutrient, path: nutrientPath), keys: JournalImportV11Keys.nutrient,
+                            path: nutrientPath, version: version)
+                    }
+                }
+            }
         }
     }
 
@@ -1044,7 +1162,58 @@ public enum JournalImporter {
                 .filter(\.keptOutOfLibrary).map(\.id),
             loggedUnits: try restoredLoggedUnits(document.loggedUnits),
             goals: try restoredGoals(document.goals),
-            medications: restored.medications, medicationDoses: restored.doses)
+            medications: restored.medications, medicationDoses: restored.doses,
+            recipes: try restoredRecipes(document.recipes))
+    }
+
+    /// The recipes a version 11 file carries. A recipe listed twice, with no versions, with numbers that do not
+    /// rise from 1 or more, or with a value that breaks a recipe rule refuses the whole file.
+    private static func restoredRecipes(_ items: [JournalExportRecipe]) throws -> [[RecipeVersion]] {
+        var seen = Set<String>()
+        return try items.map { item in
+            guard !item.recipeID.isEmpty, !item.recipeID.hasPrefix("restore-receipt:"),
+                  seen.insert(item.recipeID).inserted
+            else { throw JournalImportError.corrupt("the export lists a recipe twice or with an id it cannot have") }
+            let numbers = item.versions.map(\.number)
+            // The bound keeps a hand-edited number from overflowing the next edit's `latest + 1`.
+            guard let first = numbers.first, first >= 1, numbers.allSatisfy({ $0 <= 1_000_000 }), zip(numbers, numbers.dropFirst()).allSatisfy({ $0 < $1 })
+            else { throw JournalImportError.corrupt("a recipe's versions are missing or out of order") }
+            do { return try item.recipeVersions() } catch {
+                throw JournalImportError.corrupt("a recipe version cannot be read")
+            }
+        }
+    }
+
+    /// The file's recipes the store does not know.
+    static func plannedRecipes(_ plan: JournalRestorePlan, in store: RecipeStore) throws -> [[RecipeVersion]] {
+        try plan.recipes.filter { try !store.hasRecipe(id: $0[0].recipeID) }
+    }
+
+    /// Writes the recipes the receipt still lists, recording it first when there is none. A recorded receipt is reused,
+    /// so a recipe the person deleted since is not added back.
+    static func addMissingRecipes(_ plan: JournalRestorePlan, into store: RecipeStore, receipt: String) throws {
+        let recorded: [String]
+        if let existing = try store.recipeRestoreReceipt(receipt) {
+            recorded = existing.pending
+        } else {
+            recorded = try plannedRecipes(plan, in: store).map { $0[0].recipeID }
+            try store.recordRecipeRestoreReceipt(receipt, recipeIDs: recorded)
+        }
+        let pending = Set(recorded)
+        for versions in plan.recipes where pending.contains(versions[0].recipeID) {
+            try store.writeRestoredRecipe(versions, receipt: receipt)
+        }
+    }
+
+    /// Removes the recipes the receipt says were written, putting each removed one back on the receipt's list to
+    /// write. Returns how many were kept because they have changed.
+    static func undoRecipes(_ plan: JournalRestorePlan, in store: RecipeStore, receipt: String) throws -> Int {
+        let written = Set(try store.recipeRestoreReceipt(receipt)?.written ?? [])
+        var kept = 0
+        for versions in plan.recipes where written.contains(versions[0].recipeID) {
+            if try !store.removeRecipeIfUnchanged(versions, receipt: receipt) { kept += 1 }
+        }
+        return kept
     }
 
     /// The medication log a version 9 file carries, checked as a whole before anything is written. An id that is not a

@@ -45,6 +45,7 @@ final class JournalImportDrinkShareTests: JournalImportTestCase {
         root.removeValue(forKey: "goals")
         root.removeValue(forKey: "medications")
         root.removeValue(forKey: "medication_doses")
+        root.removeValue(forKey: "recipes")
         let data = try JSONSerialization.data(withJSONObject: root)
         let target = try store(directory())
 
@@ -59,6 +60,7 @@ final class JournalImportDrinkShareTests: JournalImportTestCase {
         root.removeValue(forKey: "goals")
         root.removeValue(forKey: "medications")
         root.removeValue(forKey: "medication_doses")
+        root.removeValue(forKey: "recipes")
         func strip(_ value: Any) -> Any {
             if var dict = value as? [String: Any] {
                 dict.removeValue(forKey: "hydration_percent")

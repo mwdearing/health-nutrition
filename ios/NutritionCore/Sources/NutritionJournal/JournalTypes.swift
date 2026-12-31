@@ -671,12 +671,16 @@ public struct JournalRestorePlan: Sendable {
     public var medications: [Medication]
     /// The doses the file carries, from version 9, in the file's order. Each belongs to a medication in the file.
     public var medicationDoses: [MedicationDose]
+    /// The recipes the file carries, from version 11: each recipe's versions, oldest first. Written only when the
+    /// recipe store does not know the recipe.
+    public var recipes: [[RecipeVersion]]
 
     public init(
         entries: [JournalRestoreEntry], tombstones: [Intake],
         products: [ProductDefinition], favorites: [FavoriteTemplate], savedMeals: [JournalSavedMeal] = [],
         keptOutOfLibrary: [String] = [], keptFavoriteIDs: [String] = [], loggedUnits: [JournalLoggedUnit] = [],
-        goals: [NutrientGoal] = [], medications: [Medication] = [], medicationDoses: [MedicationDose] = []
+        goals: [NutrientGoal] = [], medications: [Medication] = [], medicationDoses: [MedicationDose] = [],
+        recipes: [[RecipeVersion]] = []
     ) {
         self.entries = entries
         self.tombstones = tombstones
@@ -689,6 +693,7 @@ public struct JournalRestorePlan: Sendable {
         self.goals = goals
         self.medications = medications
         self.medicationDoses = medicationDoses
+        self.recipes = recipes
     }
 }
 

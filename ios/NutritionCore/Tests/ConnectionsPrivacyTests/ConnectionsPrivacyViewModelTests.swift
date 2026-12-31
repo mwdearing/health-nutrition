@@ -1,6 +1,6 @@
 import Foundation
 import NutritionDomain
-import NutritionJournal
+@testable import NutritionJournal
 import XCTest
 @testable import NutritionUI
 
@@ -132,6 +132,33 @@ final class ConnectionsPrivacyViewModelTests: XCTestCase {
         XCTAssertTrue(text.contains("hcaptcha"))
         XCTAssertTrue(text.contains("export"))
         XCTAssertFalse(text.contains("nothing is uploaded"))
+    }
+
+    func testExportSaysHowManyRecipeVersionsItCouldNotRead() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let recipes = try SwiftDataRecipeStore(url: directory.appendingPathComponent("recipes.store"))
+        let model = ConnectionsPrivacyViewModel(goals: InMemoryGoalStore(),
+            store: filledStore(), favorites: favorites(), recipes: recipes, appVersion: "0.1.0")
+
+        XCTAssertTrue(model.export(now: now))
+        XCTAssertNil(model.errorMessage, "a clean store says nothing")
+
+        try recipes.insertRawRowForTesting(
+            recipeID: "broken", number: 1, title: "Broken", payloadJSON: "{not json", createdAt: now)
+        XCTAssertTrue(model.export(now: now))
+        XCTAssertEqual(model.exportState, .ready)
+        XCTAssertEqual(
+            model.errorMessage, "Exported, but 1 recipe version could not be read and is not in this file.")
+
+        try recipes.insertRawRowForTesting(
+            recipeID: "broken", number: 2, title: "Broken", payloadJSON: "{not json", createdAt: now)
+        XCTAssertTrue(model.export(now: now))
+        XCTAssertEqual(
+            model.errorMessage, "Exported, but 2 recipe versions could not be read and are not in this file.")
+        let url = try XCTUnwrap(model.exportFileURL)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
     }
 
     func testExportWritesALocalFileThatDecodesAsTheCurrentVersion() throws {

@@ -608,10 +608,10 @@ public struct JournalExportSavedMeal: Sendable, Hashable, Codable {
     }
 }
 
-/// The exported document, schema version 9. See `contracts/journal-export/v9.schema.json`.
+/// The exported document, schema version 11. See `contracts/journal-export/v11.schema.json`.
 ///
 /// A new field needs a new schema version: an existing version never gains or changes a field, so a reader
-/// written against version 1 keeps working. This build writes version 9 and reads versions 1 to 9, so a backup
+/// written against version 1 keeps working. This build writes version 11 and reads versions 1 to 11, so a backup
 /// taken before the product kind, a revision's own time, saved meals, goals or the medication log existed still
 /// restores. Version 3 is
 /// also what tells an older build to stop: a build that reads only versions 1 and 2 refuses the file by its
@@ -620,14 +620,14 @@ public struct JournalExportSavedMeal: Sendable, Hashable, Codable {
 /// than restore it without them.
 public struct JournalExport: Sendable, Hashable, Codable {
     /// The only schema version this build writes. Bump it when the shape changes.
-    public static let currentSchemaVersion = 10
+    public static let currentSchemaVersion = 11
 
     /// Every version this build reads, in the order they were written.
     ///
     /// Version 1 is here because its documents are still backups people hold: it has no product kind and
     /// nothing else this build cannot read, so a reader that refused it would refuse a person's own
     /// backup. Anything outside this set is refused by value rather than by shape.
-    public static let readableSchemaVersions: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 8, 9, currentSchemaVersion]
+    public static let readableSchemaVersions: Set<Int> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, currentSchemaVersion]
 
     public var schemaVersion: Int
     public var exportedAt: Date
@@ -654,6 +654,8 @@ public struct JournalExport: Sendable, Hashable, Codable {
     public var medications: [JournalExportMedication]
     /// Every medication dose, from version 9, sorted by id. Empty for a document of an earlier version.
     public var medicationDoses: [JournalExportMedicationDose]
+    /// Every recipe that is not deleted, with its versions, from version 11, sorted by id. Empty for an earlier version.
+    public var recipes: [JournalExportRecipe]
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -669,6 +671,7 @@ public struct JournalExport: Sendable, Hashable, Codable {
         case goals
         case medications
         case medicationDoses = "medication_doses"
+        case recipes
     }
 
     public init(
@@ -677,8 +680,9 @@ public struct JournalExport: Sendable, Hashable, Codable {
         products: [JournalExportProvenance] = [], savedMeals: [JournalExportSavedMeal] = [],
         keptOutOfLibrary: [String] = [], loggedUnits: [JournalExportLoggedUnit] = [],
         goals: [JournalExportGoal], medications: [JournalExportMedication] = [],
-        medicationDoses: [JournalExportMedicationDose] = []
+        medicationDoses: [JournalExportMedicationDose] = [], recipes: [JournalExportRecipe] = []
     ) {
+        self.recipes = recipes
         self.goals = goals
         self.medications = medications
         self.medicationDoses = medicationDoses
@@ -717,6 +721,8 @@ public struct JournalExport: Sendable, Hashable, Codable {
         medications = try container.decodeIfPresent([JournalExportMedication].self, forKey: .medications) ?? []
         medicationDoses = try container.decodeIfPresent(
             [JournalExportMedicationDose].self, forKey: .medicationDoses) ?? []
+        recipes = schemaVersion >= 11
+            ? try container.decodeIfPresent([JournalExportRecipe].self, forKey: .recipes) ?? [] : []
     }
 
     /// `saved_meals` is written only for version 4 and later, so a document of an earlier version keeps the
@@ -739,6 +745,7 @@ public struct JournalExport: Sendable, Hashable, Codable {
             try container.encode(medications, forKey: .medications)
             try container.encode(medicationDoses, forKey: .medicationDoses)
         }
+        if schemaVersion >= 11 { try container.encode(recipes, forKey: .recipes) }
     }
 }
 
@@ -950,7 +957,8 @@ public enum JournalExporter {
     /// mid-export cannot leave an entry in neither the intakes nor the tombstones.
     public static func makeExport(
         store: JournalStore, favorites: FavoritesStore? = nil, savedMeals: JournalSavedMealsStore? = nil,
-        goals: GoalStore, medications: MedicationStore? = nil, appVersion: String, exportedAt: Date
+        goals: GoalStore, medications: MedicationStore? = nil, recipes: RecipeStore? = nil, appVersion: String,
+        exportedAt: Date
     ) throws -> JournalExport {
         let goalList = try goals.goals().map {
             JournalExportGoal(nutrient: $0.nutrient, target: DecimalText.encode($0.target), unit: $0.unit.symbol)
@@ -970,6 +978,14 @@ public enum JournalExporter {
                 .map { JournalExportMedicationDose(dose: $0) }
                 .sorted { $0.id < $1.id }
         }
+        // Deleted recipes are left out, as `list()` leaves them out. A row that cannot be read has nothing to write, so
+        // it is left out too and the recipe goes out on the versions that can be read.
+        let recipeList = try recipes.map { store -> [JournalExportRecipe] in
+            try store.list().recipes
+                .map { JournalExportRecipe(versions: try store.versions(of: $0.recipeID)) }
+                .filter { !$0.versions.isEmpty }
+                .sorted { $0.recipeID < $1.recipeID }
+        } ?? []
         let snapshot: JournalSnapshot?
         if let source = store as? JournalSnapshotSource {
             snapshot = try source.readJournalSnapshot()
@@ -1087,7 +1103,7 @@ public enum JournalExporter {
             products: productsByID.values.sorted { $0.snapshotID < $1.snapshotID },
             savedMeals: savedMealList,
             keptOutOfLibrary: keptOutOfLibraryIDs.sorted(), loggedUnits: loggedUnitList, goals: goalList,
-            medications: medicationList, medicationDoses: medicationDoseList)
+            medications: medicationList, medicationDoses: medicationDoseList, recipes: recipeList)
         try validateExportRequiredFields(document)
         return document
     }

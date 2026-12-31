@@ -116,6 +116,9 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
 
     public func saveNewVersion(_ version: RecipeVersion) throws {
         try version.validate()
+        guard !version.recipeID.hasPrefix(Self.receiptPrefix) else {
+            throw RecipeStoreError.corruptRecord("reserved recipe id")
+        }
         let payload = try Self.encodePayload(version)
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -146,7 +149,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
         let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>())
         var latestByRecipe: [String: RecipeVersion] = [:]
         var skipped = 0
-        for row in rows where !hidden.contains(row.recipeID) {
+        for row in rows where !hidden.contains(row.recipeID) && !row.recipeID.hasPrefix(Self.receiptPrefix) {
             guard let decoded = try? Self.decode(row) else {
                 skipped += 1
                 continue
@@ -163,6 +166,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
     }
 
     public func version(recipeID: String, number: Int) throws -> RecipeVersion? {
+        guard !recipeID.hasPrefix(Self.receiptPrefix) else { return nil }
         let context = ModelContext(try openContainer())
         let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>(
             predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == recipeID && $0.number == number }))
@@ -174,6 +178,7 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
     /// else, so one damaged version in a recipe's history does not stop the next one from being
     /// written; `list()` counts the rows it skips.
     public func versions(of recipeID: String) throws -> [RecipeVersion] {
+        guard !recipeID.hasPrefix(Self.receiptPrefix) else { return [] }
         let context = ModelContext(try openContainer())
         let rows = try context.fetch(FetchDescriptor<RecipeVersionRecord>(
             predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == recipeID },
@@ -192,13 +197,120 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
         try context.save()
     }
 
+    // MARK: Restoring an import
+
+    /// A restore receipt is a row of the version table under an id no recipe can have, so it is written in the same
+    /// store and erased with the recipes, and `list()` skips it. Its `payloadJSON` holds the receipt.
+    private static let receiptPrefix = "restore-receipt:"
+
+    public func hasRecipe(id: String) throws -> Bool {
+        let context = ModelContext(try openContainer())
+        let versions = try context.fetchCount(FetchDescriptor<RecipeVersionRecord>(
+            predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == id }))
+        let tombstones = try context.fetchCount(FetchDescriptor<RecipeTombstoneRecord>(
+            predicate: #Predicate<RecipeTombstoneRecord> { $0.recipeID == id }))
+        return versions + tombstones > 0
+    }
+
+    public func recordRecipeRestoreReceipt(_ receipt: String, recipeIDs: [String]) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let context = ModelContext(try openContainer())
+        let payload = try Self.encodeReceipt(RecipeRestoreReceipt(pending: recipeIDs))
+        if let row = try receiptRow(receipt, in: context) {
+            row.payloadJSON = payload
+        } else {
+            context.insert(RecipeVersionRecord(
+                recipeID: Self.receiptPrefix + receipt, number: 0, title: "", notes: "", payloadJSON: payload,
+                createdAt: Date()))
+        }
+        try context.save()
+    }
+
+    public func recipeRestoreReceipt(_ receipt: String) throws -> RecipeRestoreReceipt? {
+        let context = ModelContext(try openContainer())
+        return try receiptRow(receipt, in: context).map { try Self.decodeReceipt($0) }
+    }
+
+    @discardableResult
+    public func writeRestoredRecipe(_ versions: [RecipeVersion], receipt: String) throws -> Bool {
+        guard let id = versions.first?.recipeID, !id.hasPrefix(Self.receiptPrefix),
+              versions.allSatisfy({ $0.recipeID == id })
+        else { throw JournalImportError.corrupt("a restored recipe has no versions of one recipe") }
+        let payloads = try versions.map { version -> String in
+            try version.validate()
+            return try Self.encodePayload(version)
+        }
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let context = ModelContext(try openContainer())
+        guard let row = try receiptRow(receipt, in: context) else {
+            throw JournalImportError.corrupt("the recipe restore receipt is missing")
+        }
+        var record = try Self.decodeReceipt(row)
+        let known = try hasRecipe(id: id)
+        if !known {
+            for (version, payload) in zip(versions, payloads) {
+                context.insert(RecipeVersionRecord(
+                    recipeID: id, number: version.number, title: version.title, notes: version.notes,
+                    payloadJSON: payload, createdAt: version.createdAt))
+            }
+            record.written.append(id)
+        }
+        record.pending.removeAll { $0 == id }
+        row.payloadJSON = try Self.encodeReceipt(record)
+        try context.save()
+        return !known
+    }
+
+    public func markRecipeRestoreReceiptDone(_ receipt: String) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let context = ModelContext(try openContainer())
+        guard let row = try receiptRow(receipt, in: context) else {
+            throw JournalImportError.corrupt("the recipe restore receipt is missing")
+        }
+        var record = try Self.decodeReceipt(row)
+        guard record.pending.isEmpty else {
+            throw JournalImportError.corrupt("the recipe restore receipt still lists recipes to write")
+        }
+        record.done = true
+        row.payloadJSON = try Self.encodeReceipt(record)
+        try context.save()
+    }
+
+    public func removeRecipeRestoreReceipt(_ receipt: String) throws {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        let context = ModelContext(try openContainer())
+        guard let row = try receiptRow(receipt, in: context) else { return }
+        context.delete(row)
+        try context.save()
+    }
+
+    private func receiptRow(_ receipt: String, in context: ModelContext) throws -> RecipeVersionRecord? {
+        let id = Self.receiptPrefix + receipt
+        return try context.fetch(FetchDescriptor<RecipeVersionRecord>(
+            predicate: #Predicate<RecipeVersionRecord> { $0.recipeID == id })).first
+    }
+
+    private static func encodeReceipt(_ receipt: RecipeRestoreReceipt) throws -> String {
+        String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
+    }
+
+    private static func decodeReceipt(_ row: RecipeVersionRecord) throws -> RecipeRestoreReceipt {
+        guard let receipt = try? JSONDecoder().decode(RecipeRestoreReceipt.self, from: Data(row.payloadJSON.utf8))
+        else { throw JournalImportError.corrupt("the recipe restore receipt cannot be read") }
+        return receipt
+    }
+
     // MARK: Undoing an import
 
     /// Removes a recipe an import added, rows and all, so a re-import does not meet a tombstone (#746). It removes
     /// only when the stored recipe is still exactly `versions`: a recipe with a new, changed or unreadable version,
     /// or one the person has deleted since, is left as it is. Returns whether it was removed.
     @discardableResult
-    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion]) throws -> Bool {
+    public func removeRecipeIfUnchanged(_ versions: [RecipeVersion], receipt: String? = nil) throws -> Bool {
         guard let id = versions.first?.recipeID, versions.allSatisfy({ $0.recipeID == id }) else { return false }
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -212,6 +324,13 @@ public final class SwiftDataRecipeStore: RecipeStore, JournalErasing, @unchecked
               rows.compactMap({ try? Self.decode($0) }) == versions.sorted(by: { $0.number < $1.number })
         else { return false }
         for row in rows { context.delete(row) }
+        if let receipt, let row = try receiptRow(receipt, in: context) {
+            var record = try Self.decodeReceipt(row)
+            record.written.removeAll { $0 == id }
+            if !record.pending.contains(id) { record.pending.append(id) }
+            record.done = false
+            row.payloadJSON = try Self.encodeReceipt(record)
+        }
         try context.save()
         return true
     }

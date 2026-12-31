@@ -233,7 +233,7 @@ final class ConnectionsPrivacyImportTests: XCTestCase {
 
         XCTAssertThrowsError(try JournalImporter.importExport(
             try export(includeFavorite: true), into: journal, favorites: favorites)) {
-            guard case .partialRestore(let intakes, let tombstones) = $0 as? JournalImportError else {
+            guard case .partialRestore(let intakes, let tombstones, _) = $0 as? JournalImportError else {
                 return XCTFail("expected a partial restore, got \($0)")
             }
             XCTAssertNil(intakes, "an unreadable journal leaves the count unknown")
@@ -944,6 +944,10 @@ final class ConnectionsPrivacyImportTests: XCTestCase {
         let one = JournalImportSummary(
             intakes: 1, revisions: 1, tombstones: 0, favorites: 0, products: 0, goals: 2)
         XCTAssertEqual(ConnectionsPrivacyViewModel.importSummaryText(one, locale: Locale(identifier: "en_US")), "Imported 1 entry, 2 goals.")
+        var recipes = JournalImportSummary(intakes: 1, revisions: 1, tombstones: 0, favorites: 0, products: 0, recipes: 1)
+        XCTAssertEqual(ConnectionsPrivacyViewModel.importSummaryText(recipes, locale: Locale(identifier: "en_US")), "Imported 1 entry, 1 recipe.")
+        recipes.recipes = 2
+        XCTAssertEqual(ConnectionsPrivacyViewModel.importSummaryText(recipes, locale: Locale(identifier: "en_US")), "Imported 1 entry, 2 recipes.")
         let none = JournalImportSummary(intakes: 1, revisions: 1, tombstones: 0, favorites: 0, products: 0)
         XCTAssertEqual(ConnectionsPrivacyViewModel.importSummaryText(none, locale: Locale(identifier: "en_US")), "Imported 1 entry.")
     }

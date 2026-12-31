@@ -43,15 +43,15 @@ final class JournalExportMedicationsTests: XCTestCase {
             ])
     }
 
-    func testThisBuildWritesVersion9AndReadsEveryEarlierVersion() {
-        XCTAssertEqual(JournalExport.currentSchemaVersion, 10)
-        XCTAssertEqual(JournalExport.readableSchemaVersions, Set(1...10))
+    func testThisBuildWritesTheCurrentVersionAndReadsEveryEarlierVersion() {
+        XCTAssertEqual(JournalExport.currentSchemaVersion, 11)
+        XCTAssertEqual(JournalExport.readableSchemaVersions, Set(1...11))
     }
 
     func testTheExportCarriesEveryMedicationAndDoseSortedByID() throws {
         let document = try export(store())
 
-        XCTAssertEqual(document.schemaVersion, 10)
+        XCTAssertEqual(document.schemaVersion, 11)
         XCTAssertEqual(document.medications, [
             JournalExportMedication(
                 id: vial.id.uuidString, name: "Example vial", unit: "mg", scheduleDays: 7, isArchived: false),
@@ -71,7 +71,7 @@ final class JournalExportMedicationsTests: XCTestCase {
     func testTheJSONStatesBothListsWithEveryKeyAndNullsForWhatIsNotSet() throws {
         let root = try json(try export(store()))
 
-        XCTAssertEqual(root["schema_version"] as? Int, 10)
+        XCTAssertEqual(root["schema_version"] as? Int, 11)
         let medications = try XCTUnwrap(root["medications"] as? [[String: Any]])
         let doses = try XCTUnwrap(root["medication_doses"] as? [[String: Any]])
         XCTAssertEqual(medications.count, 2)

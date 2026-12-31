@@ -357,7 +357,7 @@ final class JournalImportAtomicityTests: JournalImportTestCase {
         }
 
         XCTAssertThrowsError(try JournalImporter.importExport(data, into: journal, favorites: favorites)) {
-            guard case .partialRestore(retainedIntakes: 2, retainedTombstones: 1) = $0 as? JournalImportError else {
+            guard case .partialRestore(retainedIntakes: 2, retainedTombstones: 1, retainedRecipes: 0) = $0 as? JournalImportError else {
                 return XCTFail("expected a partial restore outcome, got \($0)")
             }
             XCTAssertFalse(String(describing: $0).contains("injectedSaveFailure"))
