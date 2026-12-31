@@ -63,6 +63,9 @@ enum PopGateRegistry {
            coordinator.animate(alongsideTransition: nil, completion: { [weak nav] _ in
                if let nav { evaluate(nav) }
            }) {
+            #if DEBUG
+            NSLog("DIAG-1457 evaluate waits for a transition")
+            #endif
             return
         }
         let top = nav.topViewController
@@ -70,6 +73,12 @@ enum PopGateRegistry {
             guard let gate = box.gate, gate.blocked, let top else { return false }
             return gate.belongs(to: top)
         }
+        #if DEBUG
+        // #1457 diagnostic: the edge gesture's state, read from the app log of a UI test run.
+        NSLog(
+            "DIAG-1457 evaluate blocked=%d enabledBefore=%d depth=%d", blocked ? 1 : 0,
+            (nav.interactivePopGestureRecognizer?.isEnabled ?? false) ? 1 : 0, nav.viewControllers.count)
+        #endif
         // Written only when it changes. Each write is observed and read again, so an unconditional write would
         // re-enter here forever.
         if let recognizer = nav.interactivePopGestureRecognizer, recognizer.isEnabled == blocked {
