@@ -292,7 +292,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         links: @escaping RelayLinkProvider = { _, _ in [] }
     ) -> RelayDeliveryWorker {
         RelayDeliveryWorker(
-            store: store, transport: transport, encoder: encoder, token: token,
+            store: store, transport: transport, encoder: encoder, token: token, gate: DeliveryRunGate(),
             projections: projections ?? RelayLinkProjectionQueueNone(), links: links)
     }
 
@@ -1736,6 +1736,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(),
             projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
@@ -1764,6 +1765,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(),
             projections: queue)
 
         _ = await worker.runOnce(now: when)
@@ -1788,7 +1790,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             let worker = RelayDeliveryWorker(
                 store: FlakyReadStore(wrapped: store, failure: failure),
                 transport: FakeIntakeContextTransport(capabilities: Self.capabilities()), encoder: encoder,
-                token: { "synthetic-test-token" }, projections: queue)
+                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue)
 
             _ = await worker.runOnce(now: when)
 

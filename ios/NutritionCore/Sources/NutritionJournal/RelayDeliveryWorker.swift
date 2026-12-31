@@ -224,12 +224,12 @@ public struct RelayDeliveryWorker: Sendable {
         transport: any IntakeContextTransport,
         encoder: IntakeContextEncoder,
         token: @escaping RelayTokenProvider,
+        gate: DeliveryRunGate,
         projections: any RelayLinkProjectionQueue = RelayLinkProjectionQueueNone(),
         links: @escaping RelayLinkProvider = { _, _ in [] },
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
             intake, _, deletedAt in IntakeContextTombstone(intakeID: intake.id, deletedAt: deletedAt)
-        },
-        gate: DeliveryRunGate = DeliveryRunGate()
+        }
     ) {
         self.store = store
         self.transport = transport
