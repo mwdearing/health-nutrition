@@ -123,6 +123,7 @@ final class JournalImportSavedMealsTests: JournalImportTestCase {
         root.removeValue(forKey: "goals")
         root.removeValue(forKey: "medications")
         root.removeValue(forKey: "medication_doses")
+        root.removeValue(forKey: "recipes")
         let data = try JSONSerialization.data(withJSONObject: root)
         XCTAssertThrowsError(try JournalImporter.importExport(
             data, into: try store(try directory()), favorites: nil, savedMeals: MemorySavedMeals())) {

@@ -148,6 +148,7 @@ class JournalImportTestCase: XCTestCase {
         root.removeValue(forKey: "goals")
         root.removeValue(forKey: "medications")
         root.removeValue(forKey: "medication_doses")
+        root.removeValue(forKey: "recipes")
         root.removeValue(forKey: "saved_meals")
         root.removeValue(forKey: "kept_out_of_library")
         root.removeValue(forKey: "logged_units")
