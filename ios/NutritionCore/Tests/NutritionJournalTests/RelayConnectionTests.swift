@@ -17,8 +17,16 @@ final class RelayConnectionTests: XCTestCase {
 
     func testOtherTextIsNotAToken() {
         let body = String(repeating: "a", count: 43)
-        for bad in ["", body, "hrt_" + body, "hri_" + body.dropLast(), "hri_" + body + "a",
-                    "hri_" + body.dropLast() + " ", "hri_" + body.dropLast(2) + "\r\nx", "hri_" + body.dropLast() + "é"] {
+        let short = String(repeating: "a", count: 42)
+        var others: [String] = ["", body]
+        others.append("hrt_" + body)
+        others.append("hri_" + short)
+        others.append("hri_" + body + "a")
+        others.append("hri_" + short + "é")
+        others.append("hri_" + short + "+")
+        others.append("hri_" + String(repeating: "a", count: 41) + "\r\nx")
+        others.append("hri_" + String(repeating: "a", count: 21) + " " + String(repeating: "a", count: 21))
+        for bad in others {
             XCTAssertThrowsError(try RelayIntakeToken(bad), bad) {
                 XCTAssertEqual($0 as? RelayConnectionError, .invalidToken)
             }
