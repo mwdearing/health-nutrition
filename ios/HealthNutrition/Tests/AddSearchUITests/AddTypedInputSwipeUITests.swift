@@ -4,15 +4,6 @@ import XCTest
 /// form, drags from the left screen edge, and then checks that either the discard question is up or the
 /// form is still on screen with its typed text.
 final class AddTypedInputSwipeUITests: XCTestCase {
-    /// The typed-input edge swipe stays quarantined (#930); the clean-form edge swipe runs again so its root cause
-    /// can be measured on CI. Remove this override to run the typed-input test again.
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        if name.contains("testEdgeSwipeBackKeepsTypedDetailsOrAsksFirst") {
-            throw XCTSkip("Typed-input edge swipe is quarantined as flaky on CI (#930).")
-        }
-    }
-
     /// Ends the app after each test so a leftover app cannot carry its typed state into the next run.
     override func tearDownWithError() throws {
         XCUIApplication().terminate()
@@ -59,7 +50,7 @@ final class AddTypedInputSwipeUITests: XCTestCase {
         }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
-        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
 
         // Wait for the outcome, not a fixed time: either the discard question shows, or the screen has left the form.
         let discard = app.buttons["Discard"]
@@ -73,6 +64,23 @@ final class AddTypedInputSwipeUITests: XCTestCase {
         let stillThere = bar.exists && app.textFields.firstMatch.value as? String == "Oat"
         XCTAssertTrue(askedFirst || stillThere,
                       "the edge swipe popped the details form and lost the typed name without asking")
+
+        // The question itself shows the drag was recognized, and its dialog would block the steps below.
+        if askedFirst { return }
+
+        // A drag that was not recognized also leaves the form up, so prove the same drag works here: with the typed
+        // name erased the form is clean, and the drag must pop it (one redrag, as in the clean-form test).
+        let field = app.textFields.firstMatch
+        field.tap()
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        if app.keyboards.buttons["Return"].firstMatch.exists { app.keyboards.buttons["Return"].firstMatch.tap() }
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5), "the keyboard did not go away before the proof swipe")
+        start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        if !bar.waitForNonExistence(timeout: 3) {
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 10), "the drag never pops this form, so it proved nothing above")
     }
 
     /// The gate must switch off only while there is typed input: on a clean details form the edge drag
