@@ -97,6 +97,21 @@ final class RelayConnectionViewModelTests: XCTestCase {
         XCTAssertNil(try store.inner.load())
     }
 
+    func testAnEraseThatStartsDuringTheWaitAlsoRefusesAConnect() async {
+        let store = FailingStore()
+        let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
+        var asked = 0
+        model.isBusy = {
+            asked += 1
+            return asked > 1
+        }
+
+        await model.connect()
+
+        XCTAssertEqual(model.errorMessage, "Your data is being erased or restored. Try again when that finishes.")
+        XCTAssertNil(try store.inner.load())
+    }
+
     func testAFailedSaveSaysSendingIsOff() async {
         let store = FailingStore()
         store.failsSave = true
@@ -121,6 +136,7 @@ final class RelayConnectionViewModelTests: XCTestCase {
 
         XCTAssertEqual(model.errorMessage, "Sending is off, but the token is still on this phone. Try again.")
         XCTAssertTrue(model.tokenMayRemain)
+        XCTAssertEqual(model.statusMessage, "Sending is off. The token is still on this phone.")
         XCTAssertFalse(consent.isGranted)
 
         store.failsClear = false

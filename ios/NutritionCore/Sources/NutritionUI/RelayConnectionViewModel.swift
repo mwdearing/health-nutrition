@@ -4,7 +4,8 @@ import NutritionJournal
 
 /// Connect, status and disconnect for the relay receiver. No screen shows it yet, and nothing here sends.
 ///
-/// The token goes into `RelayLink` and nowhere else: no message, state or error carries it or the address.
+/// No message, state or error carries the token or the address. A typed token is cleared once it is saved, and
+/// kept after a failed save so the person can try again.
 @MainActor
 public final class RelayConnectionViewModel: ObservableObject {
     public enum State: Equatable, Sendable {
@@ -51,7 +52,8 @@ public final class RelayConnectionViewModel: ObservableObject {
 
     public var statusMessage: String {
         switch state {
-        case .notConnected: return "Not connected."
+        case .notConnected:
+            return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
         case .connected: return "Connected."
         case .unreadable: return "The saved connection can't be read right now. Try again."
         case .paused(.tokenRejected): return "Paused. The receiver refused the token. Enter a new one."
