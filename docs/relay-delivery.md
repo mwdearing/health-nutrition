@@ -149,16 +149,15 @@ not change mailbox delivery.
 A capabilities read that fails sends nothing and reschedules every operation: a guess at the limits would
 produce the very 413 this run exists to avoid.
 
-**Both halves of the contract name are checked, and each has its own reason.** The `schema` must be
-`healthrelay.intake-context` *and* the version must be one it lists. A receiver of some other contract may
-well list a version this build also uses, and reading that as agreement would send intake data somewhere it
-was never meant to go.
+**A receiver this build cannot deliver to pauses delivery.** The `schema` must be
+`healthrelay.intake-context`, the listed versions must include the one this build writes, and the features
+must include `upsert` and `delete` (`RelayNegotiation`). When any of these fails, the run sends nothing, asks
+for no token, and reports each sendable operation as `paused` with the reason. Nothing is recorded against
+those operations: no attempt, no backoff, no suspension. The next run asks again, so an upgraded receiver
+gets everything that was waiting.
 
-The two are reported differently because they are different problems: a receiver whose `schema` is not ours
-is the **wrong endpoint**, while one that answers with our schema and does not list our version is the right
-endpoint at a version this build does not speak. Either way the operations are parked rather than retried —
-retrying cannot change what a receiver understands, and both are configuration facts a person settles rather
-than failures of the operations themselves.
+A receiver without the `link_projection` feature still gets upserts and deletes. Link-only changes are
+reported as `paused` and stay in their queue.
 
 ## What is injected, and why
 | Injected | Why |
