@@ -340,6 +340,22 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }, [])
     }
 
+    func testALinkProjectionOfAnEarlierEntryIsSettledUnsent() async throws {
+        let store = try makeStore(try makeDirectory(), enabled: [.healthKit])
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let queue = RecordingProjectionQueue()
+        queue.offer([projection(sequence: 2)])
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let start = when.addingTimeInterval(10)
+        let worker = RelayDeliveryWorker(
+            store: store, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(), projections: queue, accepts: { $0 >= start })
+
+        _ = await worker.runOnce(now: start)
+
+        XCTAssertEqual(queue.recorded, [.superseded])
+    }
+
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
     static func capabilities(
         maxOperations: Int = 32, maxBodyBytes: Int = 262_144,

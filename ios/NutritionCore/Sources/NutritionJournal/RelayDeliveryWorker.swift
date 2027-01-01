@@ -309,18 +309,18 @@ public struct RelayDeliveryWorker: Sendable {
             // The operations this delete retracts: everything queued before it for the same intake. A
             // suspended one among them is finished with rather than parked — see the branch below.
             let retracted = Self.retractedByQueuedDelete(queuedByIntake[intakeID] ?? [])
-            if let accepts {
-                // Unreadable revisions say nothing about when the entry was logged, so nothing of it is sent
-                // this run and the operations stay queued.
-                guard let first = try? store.revisions(of: intakeID).map(\.createdAt).min() else { continue }
-                if !accepts(first) {
-                    for operation in queuedByIntake[intakeID] ?? [] {
-                        outcomes.append(acknowledge(
-                            operation, now: now,
-                            outcome: .superseded(operationID: operation.operationID, detail: nil)))
-                    }
-                    continue
+            switch coverage(intakeID: intakeID) {
+            case .unknown:
+                continue
+            case .earlier:
+                for operation in queuedByIntake[intakeID] ?? [] {
+                    outcomes.append(acknowledge(
+                        operation, now: now,
+                        outcome: .superseded(operationID: operation.operationID, detail: nil)))
                 }
+                continue
+            case .covered:
+                break
             }
             for operation in queuedByIntake[intakeID] ?? [] {
                 if let blocker = blocking[intakeID] {
@@ -402,6 +402,18 @@ public struct RelayDeliveryWorker: Sendable {
             if let blocker = blocking[projection.intakeID] {
                 outcomes.append(.blocked(operationID: projection.operationID, blockedBy: blocker))
                 continue
+            }
+            // The same condition as for queued operations: links of an entry logged before this connection
+            // are not sent either.
+            switch coverage(intakeID: projection.intakeID) {
+            case .unknown:
+                continue
+            case .earlier:
+                await projections.resolve(projection, with: .superseded)
+                outcomes.append(.superseded(operationID: projection.operationID, detail: nil))
+                continue
+            case .covered:
+                break
             }
             // **A projection of an older revision waits on the newer upsert queued beside it**, and is settled
             // after this run's sends rather than here. A newer revision's upsert carries a complete link
@@ -668,6 +680,21 @@ public struct RelayDeliveryWorker: Sendable {
         /// Not superseded: an Undo brings the intake back, and an acknowledged upsert is never sent.
         case heldForUndo(until: Date)
         case encoded(RelayEncodedOperation)
+    }
+
+    /// Whether the entry may go to this receiver, by when it was first logged.
+    private enum RelayCoverage {
+        case covered
+        /// Logged for an earlier connection: what is queued for it is settled unsent.
+        case earlier
+        /// Its revisions could not be read, so nothing of it is sent this run and it stays queued.
+        case unknown
+    }
+
+    private func coverage(intakeID: String) -> RelayCoverage {
+        guard let accepts else { return .covered }
+        guard let first = try? store.revisions(of: intakeID).map(\.createdAt).min() else { return .unknown }
+        return accepts(first) ? .covered : .earlier
     }
 
     // MARK: - Encoding
