@@ -693,7 +693,11 @@ public struct RelayDeliveryWorker: Sendable {
 
     private func coverage(intakeID: String) -> RelayCoverage {
         guard let accepts else { return .covered }
-        guard let first = try? store.revisions(of: intakeID).map(\.createdAt).min() else { return .unknown }
+        let revisions: [IntakeRevision]
+        do { revisions = try store.revisions(of: intakeID) } catch { return .unknown }
+        // An intake the journal no longer holds has nothing to send, and the encoding below settles what is
+        // still queued for it.
+        guard let first = revisions.map(\.createdAt).min() else { return .covered }
         return accepts(first) ? .covered : .earlier
     }
 

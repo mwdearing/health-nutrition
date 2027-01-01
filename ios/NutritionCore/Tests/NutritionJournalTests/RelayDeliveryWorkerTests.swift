@@ -322,6 +322,17 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertFalse(try store.pendingOutbox().isEmpty, "Apple Health is not narrowed")
     }
 
+    func testAnEntryLoggedFromTheStartIsQueuedForTheRelay() throws {
+        let start = when
+        let store = try SwiftDataJournalStore(
+            url: try makeDirectory().appendingPathComponent("journal.store"),
+            enabledDestinations: [.healthKit, .relay], relayAccepts: { $0 >= start })
+
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
+    }
+
     func testAnOperationQueuedForAnEarlierConnectionIsSettledUnsent() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
