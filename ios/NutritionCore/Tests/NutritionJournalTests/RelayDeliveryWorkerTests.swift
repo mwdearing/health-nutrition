@@ -306,6 +306,40 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         return (store, transport, makeWorker(store: store, transport: transport))
     }
 
+    func testAnEntryLoggedBeforeTheStartIsNeverQueuedForTheRelay() throws {
+        let start = when.addingTimeInterval(10)
+        let store = try SwiftDataJournalStore(
+            url: try makeDirectory().appendingPathComponent("journal.store"),
+            enabledDestinations: [.healthKit, .relay], relayAccepts: { $0 >= start })
+
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        _ = try store.edit(
+            intakeID: intakeID, components: components(), product: nil, changeReason: "edit",
+            now: start.addingTimeInterval(1))
+        try store.delete(intakeID: intakeID, now: start.addingTimeInterval(2))
+
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }, [])
+        XCTAssertFalse(try store.pendingOutbox().isEmpty, "Apple Health is not narrowed")
+    }
+
+    func testAnOperationQueuedForAnEarlierConnectionIsSettledUnsent() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let start = when.addingTimeInterval(10)
+        let worker = RelayDeliveryWorker(
+            store: store, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
+            gate: DeliveryRunGate(), accepts: { $0 >= start })
+
+        let outcomes = await worker.runOnce(now: start)
+
+        XCTAssertEqual(outcomes.count, 1)
+        guard case .superseded = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("expected the operation to be settled, got \(outcomes)")
+        }
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }, [])
+    }
+
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
     static func capabilities(
         maxOperations: Int = 32, maxBodyBytes: Int = 262_144,

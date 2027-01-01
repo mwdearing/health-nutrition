@@ -218,6 +218,9 @@ public struct RelayDeliveryWorker: Sendable {
     private let tombstones: @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone
     /// The intake token, asked for once per batch so a rotation mid-run is not a stale credential.
     private let token: RelayTokenProvider
+    /// Whether an entry first logged at the given instant may go to this receiver. An operation of one that may
+    /// not is settled unsent: it was queued for an earlier connection.
+    private let accepts: (@Sendable (Date) -> Bool)?
 
     public init(
         store: any RelayDeliveryStore,
@@ -229,7 +232,8 @@ public struct RelayDeliveryWorker: Sendable {
         links: @escaping RelayLinkProvider = { _, _ in [] },
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
             intake, _, deletedAt in IntakeContextTombstone(intakeID: intake.id, deletedAt: deletedAt)
-        }
+        },
+        accepts: (@Sendable (Date) -> Bool)? = nil
     ) {
         self.store = store
         self.transport = transport
@@ -239,6 +243,7 @@ public struct RelayDeliveryWorker: Sendable {
         self.links = links
         self.tombstones = tombstones
         self.gate = gate
+        self.accepts = accepts
     }
 
     /// Processes every due `.relay` operation once and reports what each one did.
@@ -304,6 +309,19 @@ public struct RelayDeliveryWorker: Sendable {
             // The operations this delete retracts: everything queued before it for the same intake. A
             // suspended one among them is finished with rather than parked — see the branch below.
             let retracted = Self.retractedByQueuedDelete(queuedByIntake[intakeID] ?? [])
+            if let accepts {
+                // Unreadable revisions say nothing about when the entry was logged, so nothing of it is sent
+                // this run and the operations stay queued.
+                guard let first = try? store.revisions(of: intakeID).map(\.createdAt).min() else { continue }
+                if !accepts(first) {
+                    for operation in queuedByIntake[intakeID] ?? [] {
+                        outcomes.append(acknowledge(
+                            operation, now: now,
+                            outcome: .superseded(operationID: operation.operationID, detail: nil)))
+                    }
+                    continue
+                }
+            }
             for operation in queuedByIntake[intakeID] ?? [] {
                 if let blocker = blocking[intakeID] {
                     outcomes.append(.blocked(operationID: operation.operationID, blockedBy: blocker))

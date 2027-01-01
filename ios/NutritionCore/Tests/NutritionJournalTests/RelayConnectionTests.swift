@@ -71,6 +71,28 @@ final class RelayConnectionTests: XCTestCase {
         }
     }
 
+    func testOnlyANewReceiverMovesTheInstantSendingStartsFrom() throws {
+        let link = RelayLink(connections: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
+        let first = Date(timeIntervalSince1970: 1_000)
+        let later = Date(timeIntervalSince1970: 2_000)
+        XCTAssertFalse(link.covers(entryLoggedAt: later), "nothing is covered before a connect")
+
+        try link.connect(connection(), now: first)
+        XCTAssertFalse(link.covers(entryLoggedAt: first.addingTimeInterval(-1)))
+        XCTAssertTrue(link.covers(entryLoggedAt: first))
+
+        try link.connect(connection(), now: later)
+        XCTAssertTrue(link.covers(entryLoggedAt: first), "a new token for the same receiver keeps the start")
+
+        let other = try RelayConnection(address: "https://other.example.invalid", token: RelayIntakeToken(text))
+        try link.connect(other, now: later)
+        XCTAssertFalse(link.covers(entryLoggedAt: first), "another receiver gets nothing logged before it")
+
+        try link.disconnect()
+        try link.connect(other, now: later.addingTimeInterval(1))
+        XCTAssertFalse(link.covers(entryLoggedAt: later), "a disconnect ends the start too")
+    }
+
     func testADeliveryNeedsBothTheConnectionAndConsent() throws {
         let store = InMemoryRelayConnectionStore()
         let consent = InMemoryRelayConsentStore()
@@ -93,7 +115,7 @@ final class RelayConnectionTests: XCTestCase {
 
         XCTAssertThrowsError(try link.connect(connection()))
         XCTAssertFalse(consent.isGranted)
-        consent.grant()
+        consent.grant(since: Date())
         XCTAssertThrowsError(try link.disconnect())
         XCTAssertFalse(consent.isGranted)
     }
@@ -105,10 +127,10 @@ final class RelayConnectionTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let consent = UserDefaultsRelayConsentStore(defaults: defaults)
         XCTAssertFalse(consent.isGranted)
-        consent.grant()
-        XCTAssertTrue(defaults.bool(forKey: "relay.consentGranted"))
+        consent.grant(since: Date())
+        XCTAssertNotNil(defaults.object(forKey: "relay.consentSince"))
         consent.revoke()
-        XCTAssertNil(defaults.object(forKey: "relay.consentGranted"))
+        XCTAssertNil(defaults.object(forKey: "relay.consentSince"))
     }
 
     func testEraseRemovesTheConnection() throws {
