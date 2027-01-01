@@ -1,3 +1,4 @@
+import Foundation
 import NutritionDomain
 import NutritionJournal
 import XCTest
@@ -30,23 +31,42 @@ private final class FakeBarcodeLookup: BarcodeProductLookup, @unchecked Sendable
 /// flight and then see whether the late reply is applied.
 private final class GatedBarcodeLookup: BarcodeProductLookup, @unchecked Sendable {
     private let result: BarcodeLookupResult
+    // `lookUp` runs off the main actor while the test answers on it, so the state below is read and written
+    // under this lock.
+    private let lock = NSLock()
     private var continuation: CheckedContinuation<BarcodeLookupResult, Never>?
-    private(set) var requestedBarcodes: [String] = []
+    private var isAnswered = false
+    private var recordedBarcodes: [String] = []
+
+    var requestedBarcodes: [String] {
+        lock.withLock { recordedBarcodes }
+    }
 
     init(result: BarcodeLookupResult) {
         self.result = result
     }
 
     func lookUp(barcode: String) async -> BarcodeLookupResult {
-        requestedBarcodes.append(barcode)
-        return await withCheckedContinuation { continuation in
-            self.continuation = continuation
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                recordedBarcodes.append(barcode)
+                // A test stops waiting for the request after a while and answers anyway. An answer given before
+                // the request arrived still counts, so that this call cannot be left waiting for good.
+                if isAnswered {
+                    continuation.resume(returning: result)
+                } else {
+                    self.continuation = continuation
+                }
+            }
         }
     }
 
     func answer() {
-        continuation?.resume(returning: result)
-        continuation = nil
+        lock.withLock {
+            isAnswered = true
+            continuation?.resume(returning: result)
+            continuation = nil
+        }
     }
 }
 
