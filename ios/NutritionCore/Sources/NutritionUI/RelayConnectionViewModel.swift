@@ -35,6 +35,9 @@ public final class RelayConnectionViewModel: ObservableObject {
     /// The receiver's host, while a connection is in use.
     @Published public private(set) var receiverHost: String?
 
+    /// The last request to the receiver got no usable reply.
+    @Published public private(set) var isUnreachable = false
+
     /// Runs after a connection is saved, so what is queued goes without waiting for the next app event.
     public var didConnect: @MainActor () async -> Void = {}
 
@@ -64,7 +67,10 @@ public final class RelayConnectionViewModel: ObservableObject {
         switch state {
         case .notConnected:
             return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
-        case .connected: return "On. New entries are sent to your receiver."
+        case .connected:
+            return isUnreachable
+                ? "On, but the last try got no usable answer from your receiver. The app will try again."
+                : "On. New entries are sent to your receiver."
         case .unreadable: return "The saved connection can't be read right now. Try again."
         case .paused(.tokenRejected):
             return "Paused. The receiver refused the token. Enter a new one, and check that the receiver was set up "
@@ -79,6 +85,7 @@ public final class RelayConnectionViewModel: ObservableObject {
 
     public func refresh() {
         receiverHost = nil
+        isUnreachable = link.isUnreachable
         // A token left on the phone without consent is still offered for removal.
         tokenMayRemain = link.holdsUnusedConnection
         do {

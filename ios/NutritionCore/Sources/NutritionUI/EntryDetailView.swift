@@ -12,6 +12,7 @@ public struct EntryDetailView: View {
     /// Called after "Try again" re-armed a delivery, so the host can run a delivery pass for it. The screen
     /// reloads the entry once it returns, so the row shows what the pass decided rather than "Waiting to send".
     private let onRetried: () async -> Void
+    private let onRetriedSlow: () async -> Void
     @State private var confirmingDelete = false
     @State private var confirmingClose = false
     /// True once Log again wrote the new entry: the sheet then confirms it and offers only Done.
@@ -19,13 +20,15 @@ public struct EntryDetailView: View {
 
     public init(
         model: EntryDetailViewModel, now: @escaping () -> Date = { Date() }, onFinished: @escaping () -> Void,
-        onSaved: @escaping () -> Void = {}, onRetried: @escaping () async -> Void = {}
+        onSaved: @escaping () -> Void = {}, onRetried: @escaping () async -> Void = {},
+        onRetriedSlow: @escaping () async -> Void = {}
     ) {
         self.model = model
         self.now = now
         self.onFinished = onFinished
         self.onSaved = onSaved
         self.onRetried = onRetried
+        self.onRetriedSlow = onRetriedSlow
     }
 
     public var body: some View {
@@ -250,6 +253,8 @@ public struct EntryDetailView: View {
                                     if model.errorMessage == nil {
                                         Task {
                                             await onRetried()
+                                            model.load(now: now())
+                                            await onRetriedSlow()
                                             model.load(now: now())
                                         }
                                     }

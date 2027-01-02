@@ -182,6 +182,9 @@ public protocol RelayConsentStore: Sendable {
     /// Why delivery is waiting, if it is.
     var pause: RelayPause? { get }
     func setPause(_ pause: RelayPause?)
+    /// Whether the last request to the receiver got no reply at all.
+    var isUnreachable: Bool { get }
+    func setUnreachable(_ unreachable: Bool)
     /// The id this installation sends as its provenance, made on first use.
     func installationID() -> String
     func forgetInstallation()
@@ -202,6 +205,7 @@ public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Send
     private var since: Date?
     private var held: RelayPause?
     private var installation: String?
+    private var unreachable = false
 
     public init(granted: Bool = false) {
         since = granted ? .distantPast : nil
@@ -213,10 +217,13 @@ public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Send
         lock.withLock {
             since = nil
             held = nil
+            unreachable = false
         }
     }
     public var pause: RelayPause? { lock.withLock { held } }
     public func setPause(_ pause: RelayPause?) { lock.withLock { held = pause } }
+    public var isUnreachable: Bool { lock.withLock { unreachable } }
+    public func setUnreachable(_ value: Bool) { lock.withLock { unreachable = value } }
     public func installationID() -> String {
         lock.withLock {
             let id = installation ?? UUID().uuidString.lowercased()
@@ -241,11 +248,23 @@ public final class UserDefaultsRelayConsentStore: RelayConsentStore, @unchecked 
     public func revoke() {
         defaults.removeObject(forKey: Self.key)
         setPause(nil)
+        setUnreachable(false)
     }
 
     static let pauseKey = "relay.pauseReason"
     static let pauseUntilKey = "relay.pauseUntil"
     static let installationKey = "relay.installationID"
+    static let unreachableKey = "relay.unreachable"
+
+    public var isUnreachable: Bool { defaults.bool(forKey: Self.unreachableKey) }
+
+    public func setUnreachable(_ unreachable: Bool) {
+        if unreachable {
+            defaults.set(true, forKey: Self.unreachableKey)
+        } else {
+            defaults.removeObject(forKey: Self.unreachableKey)
+        }
+    }
 
     public var pause: RelayPause? {
         guard let code = defaults.string(forKey: Self.pauseKey),
@@ -303,6 +322,7 @@ public struct RelayLink: Sendable {
             // any pause, so the receiver is asked again.
             try connections.save(connection)
             consent.setPause(nil)
+            consent.setUnreachable(false)
             return
         }
         consent.revoke()
@@ -336,6 +356,8 @@ public struct RelayLink: Sendable {
 
     public var pause: RelayPause? { consent.pause }
     public func setPause(_ pause: RelayPause?) { consent.setPause(pause) }
+    public var isUnreachable: Bool { consent.isUnreachable }
+    public func setUnreachable(_ unreachable: Bool) { consent.setUnreachable(unreachable) }
     public func installationID() -> String { consent.installationID() }
 }
 

@@ -1507,6 +1507,10 @@ public struct RelayDeliveryWorker: Sendable {
         // Before the cut, so a token that straddles it cannot leave its start behind.
         let text = received.replacingOccurrences(
             of: "hri_[A-Za-z0-9_-]+", with: "[token removed]", options: .regularExpression)
+            // A token echoed without its prefix: a run of exactly the body's length.
+            .replacingOccurrences(
+                of: "(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])", with: "[token removed]",
+                options: .regularExpression)
         // Counted in Unicode scalars, not characters: one character can be an endless run of combining marks.
         let scalars = text.unicodeScalars
         guard scalars.count > receiverTextLimit else { return text }

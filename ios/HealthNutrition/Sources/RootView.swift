@@ -268,6 +268,9 @@ struct RootView: View {
                         // reloads its own model when it settles, so it shows what the pass decided.
                         onRetried: {
                             await healthKitDeliveryStatus.runAndSettle()
+                        },
+                        // The receiver may not answer for a while, so the entry is reloaded before this too.
+                        onRetriedSlow: {
                             await services.relayDelivery.run(now: Date())
                             services.relayConnectionModel.refresh()
                         }

@@ -94,9 +94,10 @@ public struct RelayDeliveryRunner: Sendable {
         guard await !isBusy() else { return [] }
         guard let connection = try? link.activeConnection() else { return [] }
         if let pause = link.pause, pause.until > now { return [] }
+        let reach = ReachabilityRecorder(transport(connection))
         let worker = RelayDeliveryWorker(
             store: store,
-            transport: transport(connection),
+            transport: reach,
             encoder: IntakeContextEncoder(scope: IntakeContextProducerScope(
                 producerID: Self.producerID, writerBundleID: writerBundleID,
                 installationID: link.installationID())),
@@ -110,6 +111,10 @@ public struct RelayDeliveryRunner: Sendable {
             accepts: { link.covers(entryLoggedAt: $0) })
         let outcomes = await worker.runOnce(now: now)
         record(outcomes, for: connection, now: now)
+        // A pass that asked nothing learned nothing, so what was last seen stands.
+        if let replied = await reach.replied, (try? link.activeConnection()) == connection {
+            link.setUnreachable(!replied)
+        }
         return outcomes
     }
 
@@ -123,5 +128,38 @@ public struct RelayDeliveryRunner: Sendable {
             }
         }
         if outcomes.contains(where: \.isResolved) { link.setPause(nil) }
+    }
+}
+
+/// Notes whether the last request of a pass got a usable reply from the receiver.
+private actor ReachabilityRecorder: IntakeContextTransport {
+    private let base: any IntakeContextTransport
+    /// Nil until a request finishes. A canceled one says nothing about the receiver.
+    private(set) var replied: Bool?
+
+    init(_ base: any IntakeContextTransport) {
+        self.base = base
+    }
+
+    func capabilities(token: String) async throws -> IntakeContextTransportResponse {
+        try await noting { try await base.capabilities(token: token) }
+    }
+
+    func send(batch: Data, token: String) async throws -> IntakeContextTransportResponse {
+        try await noting { try await base.send(batch: batch, token: token) }
+    }
+
+    private func noting(
+        _ request: () async throws -> IntakeContextTransportResponse
+    ) async throws -> IntakeContextTransportResponse {
+        do {
+            let response = try await request()
+            // A proxy answers these for a receiver that is down.
+            replied = !(502...504).contains(response.statusCode)
+            return response
+        } catch {
+            if !Task.isCancelled && !(error is CancellationError) { replied = false }
+            throw error
+        }
     }
 }
