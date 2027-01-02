@@ -2374,10 +2374,18 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             let latest = writer.saved.last { $0.syncIdentifier == proteinID }
             XCTAssertEqual(latest?.amount, dec("10.4"), "the edit replaces the amount rather than adding to it")
             XCTAssertEqual(latest?.syncVersion, 2)
+            let edited = try IntakeContextJSONReader.read(try XCTUnwrap(transport.sentBatches.last))
+            XCTAssertTrue(
+                (edited.array("operations") ?? []).contains { $0.integer("revision") == 2 },
+                "the receiver was sent the edit")
 
             try store.delete(intakeID: intakeID, now: when.addingTimeInterval(120))
             await deliver(at: when.addingTimeInterval(3_600))
             XCTAssertTrue(writer.deleted.contains(proteinID))
+            let removed = try IntakeContextJSONReader.read(try XCTUnwrap(transport.sentBatches.last))
+            XCTAssertEqual(
+                (removed.array("operations") ?? []).map { $0.string("operation") }, ["delete"],
+                "the receiver was sent the delete")
             XCTAssertEqual(try store.pendingOutbox().filter { $0.intakeID == intakeID }, [])
         }
     }
