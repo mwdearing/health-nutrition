@@ -163,6 +163,8 @@ jobs:
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null 2>&1 || fail "the temporary keychain could not be created"
           security set-keychain-settings -lut 21600 "$KEYCHAIN" > /dev/null 2>&1
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null 2>&1
+          # `security import` takes the passphrase only as -P, so other processes of this user can see it while it runs.
+          # That is acceptable only because a hosted runner serves one job. Do not move this to a self-hosted runner (#232).
           security import "$RUNNER_TEMP/signing-keychain.p12" -k "$KEYCHAIN" -P "$SIGNING_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security > /dev/null 2>&1 || fail "the keychain refused the stored certificate"
           rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/signing-keychain.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null 2>&1 || fail "the imported key could not be opened to codesign"
