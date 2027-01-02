@@ -441,6 +441,21 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
     }
 
+    func testAPassThatOverlapsARefusalSeesThePause() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answer(.init(statusCode: 401))
+        let runner = makeRunner(store: store, link: try connectedLink(at: when), transport: transport)
+        let now = when
+
+        async let first = runner.run(now: now)
+        async let second = runner.run(now: now)
+        let results = await [first, second]
+
+        XCTAssertEqual(results.filter(\.isEmpty).count, 1)
+    }
+
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
     static func capabilities(
         maxOperations: Int = 32, maxBodyBytes: Int = 262_144,

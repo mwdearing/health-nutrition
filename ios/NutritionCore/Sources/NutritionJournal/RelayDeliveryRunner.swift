@@ -56,6 +56,9 @@ public struct RelayDeliveryRunner: Sendable {
     private let writerBundleID: String
     private let transport: @Sendable (RelayConnection) -> any IntakeContextTransport
     private let isBusy: @Sendable () async -> Bool
+    /// One pass at a time, from the pause check to the pause it records, so a pass that waited sees what the one
+    /// before it found. The installation id is also made under it.
+    private let passes = DeliveryRunGate()
 
     public init(
         store: any RelayDeliveryStore, link: RelayLink, gate: DeliveryRunGate, writerBundleID: String,
@@ -72,6 +75,13 @@ public struct RelayDeliveryRunner: Sendable {
 
     @discardableResult
     public func run(now: Date) async -> [RelayDeliveryOutcome] {
+        await passes.enter()
+        let outcomes = await pass(now: now)
+        await passes.leave()
+        return outcomes
+    }
+
+    private func pass(now: Date) async -> [RelayDeliveryOutcome] {
         guard await !isBusy() else { return [] }
         guard let connection = try? link.activeConnection() else { return [] }
         if let pause = link.pause, pause.until > now { return [] }
