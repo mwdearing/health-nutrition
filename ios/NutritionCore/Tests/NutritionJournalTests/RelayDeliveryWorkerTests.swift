@@ -2646,7 +2646,8 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             store: store, transport: transport,
             // The first record write of the run fails, so that operation is rescheduled during preparation.
             token: {
-                store.failNextSaveForTesting = true
+                // Not again for the pieces of the split, whose own record writes must work.
+                if transport.sendCallCount == 0 { store.failNextSaveForTesting = true }
                 return "synthetic-test-token"
             },
             links: { _, _ in self.projection(sequence: 2).links }
