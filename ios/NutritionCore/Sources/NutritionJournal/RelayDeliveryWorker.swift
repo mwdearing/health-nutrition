@@ -184,9 +184,8 @@ public protocol RelayDeliveryStore: JournalDeliverySuspension, JournalTombstoneS
 /// receiver's own capabilities document, and the token is passed per call. The outcome mapping is on
 /// `RelayDeliveryOutcome`; `docs/relay-delivery.md` has the rest.
 ///
-/// **Delivery is off.** Nothing in the app enables the relay destination, so nothing is ever queued for
-/// this worker and every run finds an empty queue. The worker exists and is tested; turning it on is a
-/// separate decision, made when the HealthRelay connection ships.
+/// `RelayDeliveryRunner` runs it, and only while the person has a receiver connected in Settings. Without
+/// one, nothing is queued for the relay.
 public struct RelayDeliveryWorker: Sendable {
     /// The retry schedule after a transient failure: 1, 5 and 30 minutes, then every 2 hours.
     ///
