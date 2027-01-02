@@ -222,10 +222,10 @@ def test_public_privacy_copy_discloses_apple_health_delivery_and_conditional_cam
     destination_setup = app_services.split("// Which destinations the journal queues work for.", 1)[1].split(
         "        } catch {", 1
     )[0]
-    # Every build queues HealthKit work and none queues relay work; the person's Connect gates writing.
+    # Every build queues HealthKit work. Relay work is queued only behind the person's consent; Connect gates both.
     assert "#if DEBUG" not in destination_setup
-    assert "enabledDestinations: [.healthKit]" in destination_setup
-    assert ".relay" not in destination_setup.split("enabledDestinations:", 1)[1]
+    assert "enabledDestinations: [.healthKit, .relay]," in destination_setup
+    assert "relayAccepts: { relayConsent.covers(entryLoggedAt: $0) }" in destination_setup
     assert "deliverToHealthKit(now: now)" in root_view
     assert "#if DEBUG\n        deliverToHealthKit" not in root_view
     # Write access for the mapped types, and read access to the same nutrient types so the day totals can

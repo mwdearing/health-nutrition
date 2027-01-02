@@ -758,6 +758,7 @@ struct RootView: View {
     /// changes, and a retry that is not due yet is left to the next foreground rather than polled.
     private func deliverToHealthKit(now: Date = Date()) {
         Task { await healthKitDeliveryStatus.run(now: now, automatic: true) }
+        Task { await services.relayDelivery.run(now: now) }
     }
 }
 

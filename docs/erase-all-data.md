@@ -42,7 +42,7 @@ Removing the keys restores defaults; it does not write replacement values, with 
 
 ### Other local cleanup
 
-- The relay receiver address and intake token are removed from this device's Keychain, before the journal is erased. A failure is listed as "relay connection". The consent to use them (`relay.consentGranted` in the app's defaults domain) is removed first. A relay run in progress is waited for, like a Health pass; if it does not finish in time, nothing is erased.
+- The relay receiver address and intake token are removed from this device's Keychain, before the journal is erased. A failure is listed as "relay connection". The consent to use them (`relay.consentSince` in the app's defaults domain, with any recorded pause and the installation id) is removed first. A relay run in progress is waited for, like a Health pass; if it does not finish in time, nothing is erased.
 - The local Keychain session stored on this device is cleared. A Keychain failure is reported as a partial erase, while other local erasers still run. This is local credential removal only; no server logout or account deletion request is made.
 - Export files named `journal-export-….json` in the temporary directory are removed, including files left by an earlier app launch. A file that cannot be deleted is reported as a failed cleanup.
 - The supplement list's times and days (`supplementStack.schedules` in the app's defaults domain) and the times each Taken was for (`supplementStack.taken`) are removed by `UserDefaultsSupplementStackStore`. The items themselves are favorites and go with `favorites.store`.

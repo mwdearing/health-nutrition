@@ -293,7 +293,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
     ) -> RelayDeliveryWorker {
         RelayDeliveryWorker(
             store: store, transport: transport, encoder: encoder, token: token, gate: DeliveryRunGate(),
-            projections: projections ?? RelayLinkProjectionQueueNone(), links: links)
+            projections: projections ?? RelayLinkProjectionQueueNone(), links: links, accepts: { _ in true })
     }
 
     /// A store, a fake transport and a worker over them.
@@ -365,6 +365,80 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         _ = await worker.runOnce(now: start)
 
         XCTAssertEqual(queue.recorded, [.superseded])
+    }
+
+    private func makeRunner(
+        store: SwiftDataJournalStore, link: RelayLink, transport: FakeIntakeContextTransport
+    ) -> RelayDeliveryRunner {
+        RelayDeliveryRunner(
+            store: store, link: link, gate: DeliveryRunGate(), writerBundleID: "com.example.nutrition",
+            transport: { _ in transport }, isBusy: { false })
+    }
+
+    private func connectedLink(at date: Date) throws -> RelayLink {
+        let link = RelayLink(connections: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
+        try link.connect(
+            RelayConnection(
+                address: "https://receiver.example.invalid",
+                token: RelayIntakeToken("hri_" + String(repeating: "a", count: 43))),
+            now: date)
+        return link
+    }
+
+    func testNothingRunsWithoutConsent() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let link = RelayLink(connections: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
+
+        let outcomes = await makeRunner(store: store, link: link, transport: transport).run(now: when)
+
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
+    }
+
+    func testARefusedTokenPausesUntilANewConnect() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answer(.init(statusCode: 401))
+        let link = try connectedLink(at: when)
+        let runner = makeRunner(store: store, link: link, transport: transport)
+
+        await runner.run(now: when)
+
+        XCTAssertEqual(link.pause?.reason, .tokenRejected)
+        let later = await runner.run(now: when.addingTimeInterval(86_400))
+        XCTAssertEqual(later, [])
+        try link.connect(
+            RelayConnection(
+                address: "https://receiver.example.invalid",
+                token: RelayIntakeToken("hri_" + String(repeating: "b", count: 43))),
+            now: when.addingTimeInterval(86_400))
+        XCTAssertNil(link.pause)
+    }
+
+    func testAReceiverChangedAfterThePassTookItGetsNothing() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let link = try connectedLink(at: when)
+        let other = try RelayConnection(
+            address: "https://other.example.invalid",
+            token: RelayIntakeToken("hri_" + String(repeating: "b", count: 43)))
+        let start = when
+        // The factory runs after the pass has taken its connection, which is where a switch can land.
+        let runner = RelayDeliveryRunner(
+            store: store, link: link, gate: DeliveryRunGate(), writerBundleID: "com.example.nutrition",
+            transport: { _ in
+                try? link.connect(other, now: start)
+                return transport
+            }, isBusy: { false })
+
+        let outcomes = await runner.run(now: when)
+
+        XCTAssertFalse(outcomes.contains(where: \.isResolved))
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
     }
 
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
@@ -1491,7 +1565,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         queue.offer([projection(sequence: 2)])
         let transport = FakeIntakeContextTransport(
             capabilities: Self.capabilities(features: ["upsert", "delete"]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1760,7 +1834,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queued = projection(sequence: 2)
         queue.offer([queued])
         transport.answer(.init(statusCode: 500))
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1791,7 +1865,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
             gate: DeliveryRunGate(),
-            projections: queue)
+            projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1820,7 +1894,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
             gate: DeliveryRunGate(),
-            projections: queue)
+            projections: queue, accepts: { _ in true })
 
         _ = await worker.runOnce(now: when)
 
@@ -1844,7 +1918,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             let worker = RelayDeliveryWorker(
                 store: FlakyReadStore(wrapped: store, failure: failure),
                 transport: FakeIntakeContextTransport(capabilities: Self.capabilities()), encoder: encoder,
-                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue)
+                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue, accepts: { _ in true })
 
             _ = await worker.runOnce(now: when)
 
@@ -1867,7 +1941,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queue = RecordingProjectionQueue()
         queue.offer([projection(sequence: 2)])
         transport.answer(.init(statusCode: 429, retryAfterSeconds: 120))
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         _ = await worker.runOnce(now: when)
 
@@ -1927,7 +2001,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let later = projection(sequence: 3)
         queue.offer([bad, later])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let upsert = try XCTUnwrap(relayOperation(store, kind: .upsert)?.operationID)
         let outcomes = await worker.runOnce(now: when)
@@ -2197,7 +2271,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
                 disposition: .active)])
         queue.offer([gone])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2233,7 +2307,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
                 disposition: .active)])
         queue.offer([older])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
         let queuedUpserts = try pendingRelay(store).map(\.operationID)
 
         let outcomes = await worker.runOnce(now: when)
@@ -2416,7 +2490,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queued = try pendingRelay(store).map(\.operationID)
         let newerUpsert = queued[1]
         transport.answer(.init(resultsByOperation: [newerUpsert: .permanentFailure]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2600,7 +2674,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         // The entry is deleted after the projection was queued, so both upserts are superseded locally.
         try store.delete(intakeID: intakeID, now: when)
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2654,7 +2728,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         // Revision 2's upsert, the newest this run finds queued for the intake.
         let newerUpsert = try XCTUnwrap(pendingRelay(store).last?.operationID)
         transport.answer(.init(resultsByOperation: [newerUpsert: .duplicate]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue)
+        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2691,7 +2765,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
 
         transport.reset()
         transport.answer(.init(resultsByOperation: [newerUpsert: .duplicate]))
-        let second = await makeWorker(store: store, transport: transport, projections: queue)
+        let second = await makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
             .runOnce(now: when.addingTimeInterval(86_400))
 
         XCTAssertEqual(queue.recorded, [.superseded], "the later run settles it once the newer upsert is accepted")

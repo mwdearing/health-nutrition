@@ -239,5 +239,6 @@ struct LogSavedMealIntent: AppIntent {
         services.library.load()
         services.firstDayChecklist.load()
         Task { await services.healthKitDeliveryStatus.run(now: now, automatic: true) }
+        Task { await services.relayDelivery.run(now: now) }
     }
 }

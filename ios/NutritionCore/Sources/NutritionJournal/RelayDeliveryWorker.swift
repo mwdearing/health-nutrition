@@ -220,7 +220,7 @@ public struct RelayDeliveryWorker: Sendable {
     private let token: RelayTokenProvider
     /// Whether an entry first logged at the given instant may go to this receiver. An operation of one that may
     /// not is settled unsent: it was queued for an earlier connection.
-    private let accepts: (@Sendable (Date) -> Bool)?
+    private let accepts: @Sendable (Date) -> Bool
 
     public init(
         store: any RelayDeliveryStore,
@@ -233,7 +233,7 @@ public struct RelayDeliveryWorker: Sendable {
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
             intake, _, deletedAt in IntakeContextTombstone(intakeID: intake.id, deletedAt: deletedAt)
         },
-        accepts: (@Sendable (Date) -> Bool)? = nil
+        accepts: @escaping @Sendable (Date) -> Bool
     ) {
         self.store = store
         self.transport = transport
@@ -311,6 +311,11 @@ public struct RelayDeliveryWorker: Sendable {
             let retracted = Self.retractedByQueuedDelete(queuedByIntake[intakeID] ?? [])
             switch coverage(intakeID: intakeID) {
             case .unknown:
+                for operation in queuedByIntake[intakeID] ?? [] {
+                    outcomes.append(.notAttempted(
+                        operationID: operation.operationID, reason: "the intake could not be read"))
+                    blocking[intakeID] = blocking[intakeID] ?? operation.operationID
+                }
                 continue
             case .earlier:
                 for operation in queuedByIntake[intakeID] ?? [] {
@@ -407,6 +412,8 @@ public struct RelayDeliveryWorker: Sendable {
             // are not sent either.
             switch coverage(intakeID: projection.intakeID) {
             case .unknown:
+                outcomes.append(.notAttempted(
+                    operationID: projection.operationID, reason: "the intake could not be read"))
                 continue
             case .earlier:
                 await projections.resolve(projection, with: .superseded)
@@ -692,7 +699,6 @@ public struct RelayDeliveryWorker: Sendable {
     }
 
     private func coverage(intakeID: String) -> RelayCoverage {
-        guard let accepts else { return .covered }
         let revisions: [IntakeRevision]
         do { revisions = try store.revisions(of: intakeID) } catch { return .unknown }
         // An intake the journal no longer holds has nothing to send, and the encoding below settles what is
