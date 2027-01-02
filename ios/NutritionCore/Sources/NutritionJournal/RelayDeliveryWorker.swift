@@ -1500,9 +1500,13 @@ public struct RelayDeliveryWorker: Sendable {
     /// so a long or hostile reply is cut here rather than carried whole.
     static let receiverTextLimit = 200
 
-    /// The receiver's text cut to `receiverTextLimit` Unicode scalars, or nil when it sent none.
-    static func cappedReceiverText(_ text: String?) -> String? {
-        guard let text else { return nil }
+    /// The receiver's text with anything shaped like an intake token removed, cut to `receiverTextLimit`
+    /// Unicode scalars, or nil when it sent none.
+    static func cappedReceiverText(_ received: String?) -> String? {
+        guard let received else { return nil }
+        // Before the cut, so a token that straddles it cannot leave its start behind.
+        let text = received.replacingOccurrences(
+            of: "hri_[A-Za-z0-9_-]+", with: "[token removed]", options: .regularExpression)
         // Counted in Unicode scalars, not characters: one character can be an endless run of combining marks.
         let scalars = text.unicodeScalars
         guard scalars.count > receiverTextLimit else { return text }

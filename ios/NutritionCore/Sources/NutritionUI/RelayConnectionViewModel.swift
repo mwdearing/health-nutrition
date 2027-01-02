@@ -80,7 +80,7 @@ public final class RelayConnectionViewModel: ObservableObject {
     public func refresh() {
         receiverHost = nil
         // A token left on the phone without consent is still offered for removal.
-        if link.holdsUnusedConnection { tokenMayRemain = true }
+        tokenMayRemain = link.holdsUnusedConnection
         do {
             guard try link.activeConnection() != nil else {
                 state = .notConnected
@@ -99,8 +99,9 @@ public final class RelayConnectionViewModel: ObservableObject {
         addressInput = ""
         tokenInput = ""
         errorMessage = nil
-        tokenMayRemain = leftBehind.contains(RelayConnectionEraser.name)
         refresh()
+        // The erase said it could not remove it, which a look at the store may not show.
+        if leftBehind.contains(RelayConnectionEraser.name) { tokenMayRemain = true }
     }
 
     public func connect() async {

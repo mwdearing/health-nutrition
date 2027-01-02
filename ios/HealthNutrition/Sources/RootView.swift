@@ -269,6 +269,7 @@ struct RootView: View {
                         onRetried: {
                             await healthKitDeliveryStatus.runAndSettle()
                             await services.relayDelivery.run(now: Date())
+                            services.relayConnectionModel.refresh()
                         }
                     )
                 }

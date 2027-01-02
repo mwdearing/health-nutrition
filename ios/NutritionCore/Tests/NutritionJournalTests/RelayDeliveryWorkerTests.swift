@@ -435,6 +435,15 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(try relayState(store), [.disabled])
     }
 
+    func testReceiverTextNeverCarriesAToken() {
+        let token = "hri_" + String(repeating: "a", count: 43)
+        XCTAssertEqual(
+            RelayDeliveryWorker.cappedReceiverText("bad token \(token), try again"),
+            "bad token [token removed], try again")
+        let straddling = String(repeating: "x", count: 190) + token
+        XCTAssertFalse(RelayDeliveryWorker.cappedReceiverText(straddling)?.contains("hri_") ?? true)
+    }
+
     private func makeRunner(
         store: SwiftDataJournalStore, link: RelayLink, transport: FakeIntakeContextTransport
     ) -> RelayDeliveryRunner {
