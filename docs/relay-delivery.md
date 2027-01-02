@@ -14,23 +14,14 @@ unsent any queued operation of an older entry. A new token for the same address 
 disconnect, or a connect to another address, starts over, so nothing logged earlier goes to it, and that
 includes later edits and deletes of those entries.
 
-## Delivery is off
-**Nothing in the app enables the relay destination, so nothing is ever queued for this worker and every
-run finds an empty queue.** `AppServices` opens the journal store with `.healthKit` alone in a debug
-build and with `enabledDestinations: []` in a release build, and neither includes `.relay`. The relay
-therefore has a `disabled` projection and no outbox operation in any build, so there is nothing to send.
-The worker exists and is tested against a fake transport; turning it on is a separate decision, made when
-the HealthRelay connection ships, because it starts sending real intake data off the device.
+## When it runs
+Nothing is sent until the person connects a receiver, and no screen offers that yet. `RelayDeliveryRunner`
+runs after the journal changes, beside the Health pass. It takes the connection once per run, and its
+token provider refuses if the connection changed since, so a token never goes to another address. A
+refused token pauses delivery until a new connect; any other pause is asked again after an hour.
 
-Three things also stay off until then:
-
-- **No transport.** `IntakeContextTransport` is a protocol with a fake in the tests and no implementation
-  anywhere in this repository. The journal module holds no session, no URL and no HTTP client, and
-  `URLSession` is not imported there at all.
-- **No token.** The intake token is passed to `send(batch:token:)` per call. Nothing in the app has one:
-  the token belongs to the connection, and rotating it is that connection's decision.
-- **No link projections.** `RelayLinkProjectionQueueNone` is the default, so a worker built with nothing
-  else sends upserts and deletes only.
+The receiver knows this app as producer `nutrition-app`, with the app's bundle identifier as the writer
+bundle. Link projections are not sent: nothing queues them yet.
 
 ## What one run does
 `runOnce(now:)` walks `pendingOutbox()` in the store's own order — oldest revision first, so an edit is

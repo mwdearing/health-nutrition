@@ -177,7 +177,14 @@ public protocol RelayConsentStore: Sendable {
     /// instant on are ever sent.
     var grantedSince: Date? { get }
     func grant(since: Date)
+    /// Takes the yes back, and any pause recorded for the connection it was given for.
     func revoke()
+    /// Why delivery is waiting, if it is.
+    var pause: RelayPause? { get }
+    func setPause(_ pause: RelayPause?)
+    /// The id this installation sends as its provenance, made on first use.
+    func installationID() -> String
+    func forgetInstallation()
 }
 
 extension RelayConsentStore {
@@ -193,6 +200,8 @@ extension RelayConsentStore {
 public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Sendable {
     private let lock = NSLock()
     private var since: Date?
+    private var held: RelayPause?
+    private var installation: String?
 
     public init(granted: Bool = false) {
         since = granted ? .distantPast : nil
@@ -200,7 +209,22 @@ public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Send
 
     public var grantedSince: Date? { lock.withLock { since } }
     public func grant(since date: Date) { lock.withLock { since = date } }
-    public func revoke() { lock.withLock { since = nil } }
+    public func revoke() {
+        lock.withLock {
+            since = nil
+            held = nil
+        }
+    }
+    public var pause: RelayPause? { lock.withLock { held } }
+    public func setPause(_ pause: RelayPause?) { lock.withLock { held = pause } }
+    public func installationID() -> String {
+        lock.withLock {
+            let id = installation ?? UUID().uuidString.lowercased()
+            installation = id
+            return id
+        }
+    }
+    public func forgetInstallation() { lock.withLock { installation = nil } }
 }
 
 /// Consent in a defaults domain, under one key.
@@ -214,7 +238,41 @@ public final class UserDefaultsRelayConsentStore: RelayConsentStore, @unchecked 
 
     public var grantedSince: Date? { defaults.object(forKey: Self.key) as? Date }
     public func grant(since: Date) { defaults.set(since, forKey: Self.key) }
-    public func revoke() { defaults.removeObject(forKey: Self.key) }
+    public func revoke() {
+        defaults.removeObject(forKey: Self.key)
+        setPause(nil)
+    }
+
+    static let pauseKey = "relay.pauseReason"
+    static let pauseUntilKey = "relay.pauseUntil"
+    static let installationKey = "relay.installationID"
+
+    public var pause: RelayPause? {
+        guard let code = defaults.string(forKey: Self.pauseKey),
+            let reason = RelayPause.Reason(rawValue: code),
+            let until = defaults.object(forKey: Self.pauseUntilKey) as? Date
+        else { return nil }
+        return RelayPause(reason: reason, until: until)
+    }
+
+    public func setPause(_ pause: RelayPause?) {
+        guard let pause else {
+            defaults.removeObject(forKey: Self.pauseKey)
+            defaults.removeObject(forKey: Self.pauseUntilKey)
+            return
+        }
+        defaults.set(pause.reason.rawValue, forKey: Self.pauseKey)
+        defaults.set(pause.until, forKey: Self.pauseUntilKey)
+    }
+
+    public func installationID() -> String {
+        if let id = defaults.string(forKey: Self.installationKey) { return id }
+        let id = UUID().uuidString.lowercased()
+        defaults.set(id, forKey: Self.installationKey)
+        return id
+    }
+
+    public func forgetInstallation() { defaults.removeObject(forKey: Self.installationKey) }
 }
 
 /// The relay connection together with the consent to use it. Delivery is allowed only when both exist.
@@ -254,8 +312,13 @@ public struct RelayLink: Sendable {
     /// Consent goes first, so delivery stays off even when the item cannot be removed.
     public func disconnect() throws {
         consent.revoke()
+        consent.forgetInstallation()
         try connections.clear()
     }
+
+    public var pause: RelayPause? { consent.pause }
+    public func setPause(_ pause: RelayPause?) { consent.setPause(pause) }
+    public func installationID() -> String { consent.installationID() }
 }
 
 /// Erase all data's eraser for the relay connection.

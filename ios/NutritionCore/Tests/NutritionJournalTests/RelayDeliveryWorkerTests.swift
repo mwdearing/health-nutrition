@@ -293,7 +293,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
     ) -> RelayDeliveryWorker {
         RelayDeliveryWorker(
             store: store, transport: transport, encoder: encoder, token: token, gate: DeliveryRunGate(),
-            projections: projections ?? RelayLinkProjectionQueueNone(), links: links)
+            projections: projections ?? RelayLinkProjectionQueueNone(), links: links, accepts: { _ in true })
     }
 
     /// A store, a fake transport and a worker over them.
@@ -365,6 +365,95 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         _ = await worker.runOnce(now: start)
 
         XCTAssertEqual(queue.recorded, [.superseded])
+    }
+
+    private func makeRunner(
+        store: SwiftDataJournalStore, link: RelayLink, transport: FakeIntakeContextTransport
+    ) -> RelayDeliveryRunner {
+        RelayDeliveryRunner(
+            store: store, link: link, gate: DeliveryRunGate(), writerBundleID: "com.example.nutrition",
+            transport: { _ in transport }, isBusy: { false })
+    }
+
+    private func connectedLink(at date: Date) throws -> RelayLink {
+        let link = RelayLink(connections: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
+        try link.connect(
+            RelayConnection(
+                address: "https://receiver.example.invalid",
+                token: RelayIntakeToken("hri_" + String(repeating: "a", count: 43))),
+            now: date)
+        return link
+    }
+
+    func testNothingRunsWithoutConsent() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let link = RelayLink(connections: InMemoryRelayConnectionStore(), consent: InMemoryRelayConsentStore())
+
+        let outcomes = await makeRunner(store: store, link: link, transport: transport).run(now: when)
+
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
+    }
+
+    func testARefusedTokenPausesUntilANewConnect() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answer(.init(statusCode: 401))
+        let link = try connectedLink(at: when)
+        let runner = makeRunner(store: store, link: link, transport: transport)
+
+        await runner.run(now: when)
+
+        XCTAssertEqual(link.pause?.reason, .tokenRejected)
+        let later = await runner.run(now: when.addingTimeInterval(86_400))
+        XCTAssertEqual(later, [])
+        try link.connect(
+            RelayConnection(
+                address: "https://receiver.example.invalid",
+                token: RelayIntakeToken("hri_" + String(repeating: "b", count: 43))),
+            now: when.addingTimeInterval(86_400))
+        XCTAssertNil(link.pause)
+    }
+
+    func testAReceiverChangedAfterThePassTookItGetsNothing() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let link = try connectedLink(at: when)
+        let other = try RelayConnection(
+            address: "https://other.example.invalid",
+            token: RelayIntakeToken("hri_" + String(repeating: "b", count: 43)))
+        let start = when
+        // The factory runs after the pass has taken its connection, which is where a switch can land.
+        let runner = RelayDeliveryRunner(
+            store: store, link: link, gate: DeliveryRunGate(), writerBundleID: "com.example.nutrition",
+            transport: { _ in
+                try? link.connect(other, now: start)
+                return transport
+            }, isBusy: { false })
+
+        let outcomes = await runner.run(now: when)
+
+        XCTAssertFalse(outcomes.contains(where: \.isResolved))
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
+    }
+
+    func testAPassThatOverlapsARefusalSeesThePause() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answer(.init(statusCode: 401))
+        let runner = makeRunner(store: store, link: try connectedLink(at: when), transport: transport)
+        let now = when
+
+        async let first = runner.run(now: now)
+        async let second = runner.run(now: now)
+        let results = await [first, second]
+
+        XCTAssertEqual(results.filter(\.isEmpty).count, 1)
     }
 
     /// The receiver's limits, generous by default so a test only overrides the one it is about.
@@ -1791,7 +1880,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
             gate: DeliveryRunGate(),
-            projections: queue)
+            projections: queue, accepts: { _ in true })
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1820,7 +1909,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let worker = RelayDeliveryWorker(
             store: flaky, transport: transport, encoder: encoder, token: { "synthetic-test-token" },
             gate: DeliveryRunGate(),
-            projections: queue)
+            projections: queue, accepts: { _ in true })
 
         _ = await worker.runOnce(now: when)
 
@@ -1844,7 +1933,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             let worker = RelayDeliveryWorker(
                 store: FlakyReadStore(wrapped: store, failure: failure),
                 transport: FakeIntakeContextTransport(capabilities: Self.capabilities()), encoder: encoder,
-                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue)
+                token: { "synthetic-test-token" }, gate: DeliveryRunGate(), projections: queue, accepts: { _ in true })
 
             _ = await worker.runOnce(now: when)
 

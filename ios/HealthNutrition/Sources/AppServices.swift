@@ -53,6 +53,8 @@ final class AppServices {
     /// Built and driven in every build. The store below queues `.healthKit` work for it, and nothing is
     /// written until the person connects Apple Health in Settings (see `docs/healthkit-writer.md`).
     let healthKitDelivery: HealthKitDeliveryWorker
+    /// Sends to the person's relay receiver, once they have connected one.
+    let relayDelivery: RelayDeliveryRunner
     /// The one driver of that worker: the automatic runs, the authorization request and the queue's
     /// counts. One instance for the app's lifetime, because two drivers over one worker would each
     /// start a pass for the same queued operation.
@@ -193,9 +195,10 @@ final class AppServices {
         // One gate for the Health delivery worker and Erase all data: the erase holds it while it runs, so no
         // delivery pass is between its busy check and its Health write while the stores are emptied (#841).
         let healthKitDeliveryGate = DeliveryRunGate()
-        // The relay worker, when it is registered, takes this gate, so an erase also stops a relay run.
+        // The relay runner takes this gate, so an erase or a restore also stops a relay run.
         let relayDeliveryGate = DeliveryRunGate()
-        let relayConnectionModel = RelayConnectionViewModel(link: relayLink, gate: relayDeliveryGate)
+        let relayConnectionModel = RelayConnectionViewModel(
+            link: relayLink, gate: relayDeliveryGate, pauseReason: { relayLink.pause?.negotiationReason })
         self.relayConnectionModel = relayConnectionModel
         connections = ConnectionsPrivacyViewModel(goals: goalStore,
             store: journalStore, favorites: favoritesStore, savedMeals: savedMealStore, medications: medicationStore,
@@ -263,6 +266,12 @@ final class AppServices {
             gate: healthKitDeliveryGate
         )
         self.healthKitDelivery = healthKitDelivery
+        let relayDelivery = RelayDeliveryRunner(
+            store: journalStore, link: relayLink, gate: relayDeliveryGate,
+            writerBundleID: Bundle.main.bundleIdentifier ?? "",
+            transport: { RelayHTTPTransport(connection: $0) },
+            isBusy: { await MainActor.run { !busyConnections.canExport } })
+        self.relayDelivery = relayDelivery
         let healthKitDeliveryStatus = HealthKitDeliveryStatus(
             healthKitDelivery: healthKitDelivery, store: journalStore, accessDefaults: .standard)
         self.healthKitDeliveryStatus = healthKitDeliveryStatus
@@ -274,6 +283,7 @@ final class AppServices {
             Task {
                 try? await Task.sleep(for: .seconds(JournalUndo.deleteWindow + 0.5))
                 await healthKitDeliveryStatus?.run(now: Date(), automatic: true)
+                await relayDelivery.run(now: Date())
             }
         }
         appleHealth = AppleHealthConnectionViewModel(connector: healthKitDeliveryStatus)
@@ -450,12 +460,15 @@ final class AppServices {
         // logged before connecting is therefore written when they connect, and nothing reaches Health
         // for someone who never does (docs/healthkit-writer.md).
         //
-        // The relay destination is off in every build.
+        // The relay is queued only for entries logged after the person connected a receiver, and not at all
+        // without one.
+        let relayConsent = UserDefaultsRelayConsentStore()
         let journalStore: SwiftDataJournalStore
         do {
             journalStore = try SwiftDataJournalStore(
                 url: directory.appendingPathComponent("journal.store"),
-                enabledDestinations: [.healthKit]
+                enabledDestinations: [.healthKit, .relay],
+                relayAccepts: { relayConsent.covers(entryLoggedAt: $0) }
             )
         } catch {
             throw StoreStartupError.journal(error)

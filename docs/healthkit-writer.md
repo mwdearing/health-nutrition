@@ -420,7 +420,7 @@ requested. Answering that sheet also re-arms every suspended operation and runs 
 immediately, so an operation parked for a missing request is retried in the same action rather than
 at the next launch.
 
-The relay destination stays off in every build, debug included.
+The relay destination is queued only once the person has connected a receiver, and no screen offers that yet.
 
 ## Tests
 `ios/NutritionCore/Tests/NutritionJournalTests/HealthKitWritePlanTests.swift` covers the identifier
