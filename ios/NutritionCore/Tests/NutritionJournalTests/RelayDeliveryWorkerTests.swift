@@ -1580,7 +1580,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         queue.offer([projection(sequence: 2)])
         let transport = FakeIntakeContextTransport(
             capabilities: Self.capabilities(features: ["upsert", "delete"]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1849,7 +1849,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queued = projection(sequence: 2)
         queue.offer([queued])
         transport.answer(.init(statusCode: 500))
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -1956,7 +1956,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queue = RecordingProjectionQueue()
         queue.offer([projection(sequence: 2)])
         transport.answer(.init(statusCode: 429, retryAfterSeconds: 120))
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         _ = await worker.runOnce(now: when)
 
@@ -2016,7 +2016,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let later = projection(sequence: 3)
         queue.offer([bad, later])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let upsert = try XCTUnwrap(relayOperation(store, kind: .upsert)?.operationID)
         let outcomes = await worker.runOnce(now: when)
@@ -2286,7 +2286,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
                 disposition: .active)])
         queue.offer([gone])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2322,7 +2322,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
                 disposition: .active)])
         queue.offer([older])
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
         let queuedUpserts = try pendingRelay(store).map(\.operationID)
 
         let outcomes = await worker.runOnce(now: when)
@@ -2505,7 +2505,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         let queued = try pendingRelay(store).map(\.operationID)
         let newerUpsert = queued[1]
         transport.answer(.init(resultsByOperation: [newerUpsert: .permanentFailure]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2689,7 +2689,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         // The entry is deleted after the projection was queued, so both upserts are superseded locally.
         try store.delete(intakeID: intakeID, now: when)
         transport.answerEverythingAccepted()
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2743,7 +2743,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         // Revision 2's upsert, the newest this run finds queued for the intake.
         let newerUpsert = try XCTUnwrap(pendingRelay(store).last?.operationID)
         transport.answer(.init(resultsByOperation: [newerUpsert: .duplicate]))
-        let worker = makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let worker = makeWorker(store: store, transport: transport, projections: queue)
 
         let outcomes = await worker.runOnce(now: when)
 
@@ -2780,7 +2780,7 @@ final class AlternatingLinkProvider: @unchecked Sendable {
 
         transport.reset()
         transport.answer(.init(resultsByOperation: [newerUpsert: .duplicate]))
-        let second = await makeWorker(store: store, transport: transport, projections: queue, accepts: { _ in true })
+        let second = await makeWorker(store: store, transport: transport, projections: queue)
             .runOnce(now: when.addingTimeInterval(86_400))
 
         XCTAssertEqual(queue.recorded, [.superseded], "the later run settles it once the newer upsert is accepted")
