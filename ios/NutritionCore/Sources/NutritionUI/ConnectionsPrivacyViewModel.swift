@@ -2,13 +2,12 @@ import Foundation
 import NutritionDomain
 import NutritionJournal
 
-/// One external connection. Apple Health and HealthRelay are shown from the start but cannot be switched on
-/// yet: they are listed so the shape of the feature is clear, not to imply that data already leaves the device.
+/// One listed connection that cannot be switched on here. Settings has its own rows for the connections that work.
 public struct ConnectionsPrivacyConnection: Equatable, Identifiable {
     public var id: String
     public var title: String
     public var detail: String
-    /// False for both connections until each of them is built.
+    /// False: nothing is switched on through this list.
     public var isAvailable: Bool
     /// The switch position the screen shows. Always off while the connection is unavailable.
     public var isEnabled: Bool

@@ -21,7 +21,10 @@ token provider refuses if the connection changed since, so a token never goes to
 refused token pauses delivery until a new connect; any other pause is asked again after an hour.
 
 The receiver knows this app as producer `nutrition-app`, with the app's bundle identifier as the writer
-bundle. Link projections are not sent: nothing queues them yet.
+bundle. A receiver set up with another bundle identifier refuses each operation permanently, so the entry
+shows Needs attention while the connection still reads as on; Retry on the entry sends it once the setup is
+fixed. Connecting sends nothing by itself when nothing is queued, so a wrong address or token shows only
+after the first entry. Link projections are not sent: nothing queues them yet.
 
 ## What one run does
 `runOnce(now:)` walks `pendingOutbox()` in the store's own order — oldest revision first, so an edit is

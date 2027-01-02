@@ -48,7 +48,7 @@ final class RelayConnectionViewModelTests: XCTestCase {
         await model.connect()
 
         XCTAssertEqual(model.state, .connected)
-        XCTAssertEqual(model.statusMessage, "Connected.")
+        XCTAssertEqual(model.statusMessage, "On. New entries are sent to your receiver.")
         XCTAssertTrue(consent.isGranted)
         XCTAssertEqual(model.tokenInput, "")
         XCTAssertNil(model.errorMessage)
@@ -194,8 +194,10 @@ final class RelayConnectionViewModelTests: XCTestCase {
 
     func testAReplacedTokenKeepsTheAddressAndStartsAPass() async throws {
         let store = FailingStore()
-        let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
         await model.connect()
+        let since = consent.grantedSince
         var passes = 0
         model.didConnect = { passes += 1 }
         let next = "hri_" + String(repeating: "b", count: 43)
@@ -208,6 +210,7 @@ final class RelayConnectionViewModelTests: XCTestCase {
         XCTAssertEqual(stored.token.value, next)
         XCTAssertEqual(model.receiverHost, "receiver.example")
         XCTAssertEqual(passes, 1)
+        XCTAssertEqual(consent.grantedSince, since, "older entries stay unsent")
     }
 
     func testAnUnreadableConnectionIsNotReplaced() async {
@@ -236,6 +239,18 @@ final class RelayConnectionViewModelTests: XCTestCase {
         await model.disconnect()
         XCTAssertFalse(model.tokenMayRemain)
         XCTAssertNil(try store.inner.load())
+    }
+
+    func testTheScreenSaysWhatIsSentAndWhatStays() {
+        XCTAssertEqual(
+            RelayConnectionView.sentText,
+            "Each entry you log after connecting is sent to your receiver: its name and item names, category, "
+                + "serving, nutrients and amounts, time and time zone, the ids of the Apple Health samples written "
+                + "for it, and ids for this app and installation. Later edits and deletes of those entries are sent too.")
+        XCTAssertEqual(
+            RelayConnectionView.limitsText,
+            "Entries logged before you connected are not sent. Disconnect stops sending and removes the token from "
+                + "this phone. What was already sent stays on your receiver, and later changes to it are not sent.")
     }
 
     func testAfterAnEraseTheStatusAndTheTypedInputAreCurrent() async {

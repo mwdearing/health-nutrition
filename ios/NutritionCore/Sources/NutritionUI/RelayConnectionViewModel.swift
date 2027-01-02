@@ -61,7 +61,7 @@ public final class RelayConnectionViewModel: ObservableObject {
         switch state {
         case .notConnected:
             return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
-        case .connected: return "Connected."
+        case .connected: return "On. New entries are sent to your receiver."
         case .unreadable: return "The saved connection can't be read right now. Try again."
         case .paused(.tokenRejected):
             return "Paused. The receiver refused the token. Enter a new one, and check that the receiver was set up "

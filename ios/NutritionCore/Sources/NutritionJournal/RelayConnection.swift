@@ -300,7 +300,7 @@ public struct RelayLink: Sendable {
         let earlier = consent.grantedSince
         if earlier != nil, (try? connections.load())?.baseURL == connection.baseURL {
             // A failed save keeps the old token, so nothing about the consent changes. A saved one ends
-            // any pause the old token caused.
+            // any pause, so the receiver is asked again.
             try connections.save(connection)
             consent.setPause(nil)
             return
