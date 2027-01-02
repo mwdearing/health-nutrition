@@ -48,7 +48,7 @@ final class AppleHealthDeliveryTests: XCTestCase {
     }
 
     /// Every build now queues HealthKit work, so an entry logged before the person connects is written
-    /// when they do. The relay destination stays off.
+    /// when they do. Without a connected receiver nothing is queued for the relay.
     func testTheAppStoreQueuesHealthKitWorkAndNoRelayWork() throws {
         let services = try makeServices()
         try services.journalStore.create(
