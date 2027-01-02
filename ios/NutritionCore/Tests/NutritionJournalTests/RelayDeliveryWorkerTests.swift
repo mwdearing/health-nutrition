@@ -2273,10 +2273,10 @@ final class AlternatingLinkProvider: @unchecked Sendable {
             "and it is reported as blocked rather than retried")
     }
 
-    // MARK: - Delivery is off
+    // MARK: - A destination that is not enabled
 
-    /// Nothing in the app enables the relay destination, so nothing is queued for this worker and every run
-    /// finds an empty queue. A worker that reaches a receiver at all with delivery off would be a bug.
+    /// A store that does not enable the relay destination queues nothing for this worker, so every run finds
+    /// an empty queue. A worker that reaches a receiver at all then would be a bug.
     func testNothingIsSentWhenTheRelayDestinationIsDisabled() async throws {
         let (store, transport, worker) = try makeWorker(enabled: [.healthKit])
         try store.create(sampleIntake(), components: components(), product: nil, now: when)
@@ -2290,6 +2290,104 @@ final class AlternatingLinkProvider: @unchecked Sendable {
         XCTAssertEqual(transport.capabilitiesCallCount, 0, "an empty run does not even ask the receiver")
         XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .healthKit }.count, 2)
         XCTAssertEqual(try projectionState(store, intakeID: intakeID), .disabled)
+    }
+
+    /// Keeps what Apple Health was handed and allows every type.
+    private final class CombinedHealthWriter: HealthSampleWriter, @unchecked Sendable {
+        private let lock = NSLock()
+        private var specs: [HealthKitSampleSpec] = []
+        private var removed: [String] = []
+        var saved: [HealthKitSampleSpec] { lock.withLock { specs } }
+        var deleted: [String] { lock.withLock { removed } }
+
+        func canWrite(identifiers: [String]) async -> [String: Bool] {
+            Dictionary(uniqueKeysWithValues: identifiers.map { ($0, true) })
+        }
+        func deniedWriteTypes(identifiers: [String]) async -> Set<String> { [] }
+        func save(_ specs: [HealthKitSampleSpec]) async throws { lock.withLock { self.specs += specs } }
+        func deleteSamples(syncIdentifiers: [String]) async throws -> Int {
+            lock.withLock { removed += syncIdentifiers }
+            return syncIdentifiers.count
+        }
+    }
+
+    /// A catalog snapshot with one nutrient Apple Health takes and one it does not, delivered to both
+    /// destinations through a log, an edit and a delete, in either order. The unsupported one reaches only the
+    /// receiver, a repeated pass sends nothing again, and a newer catalog version changes no earlier entry.
+    func testACatalogEntryReachesBothDestinationsInEitherOrder() async throws {
+        for healthFirst in [true, false] {
+            let (store, transport, relay) = try makeWorker()
+            let totals = JournalSnapshotTotals(store: store)
+            let writer = CombinedHealthWriter()
+            let health = HealthKitDeliveryWorker(
+                store: store, writer: writer,
+                totals: { intakeID, revision in try await totals.totals(intakeID: intakeID, revision: revision) })
+            transport.answerEverythingAccepted()
+            func deliver(at date: Date) async {
+                if healthFirst {
+                    _ = await health.runOnce(now: date)
+                    _ = await relay.runOnce(now: date)
+                } else {
+                    _ = await relay.runOnce(now: date)
+                    _ = await health.runOnce(now: date)
+                }
+            }
+            func product(_ snapshot: String, version: String, protein: String) -> ProductDefinition {
+                ProductDefinition(
+                    snapshotID: snapshot, productID: "product-1", name: "Sample oats", brand: nil, barcode: nil,
+                    labelBasis: "per100g", catalogOrigin: "sample", catalogVersion: version,
+                    nutrients: ["protein": .known(dec(protein), .g), "creatine": .known(dec("3"), .g)])
+            }
+            func oats(_ grams: String) -> [IntakeComponent] {
+                [IntakeComponent(componentID: "oats", name: "Rolled oats", amount: dec(grams), unit: .g)]
+            }
+            let first = product("snap-1", version: "1", protein: "13")
+            let proteinID = "intake:\(intakeID):protein"
+
+            try store.create(
+                Intake(id: intakeID, category: "food", occurredAt: when, timeZoneIdentifier: "UTC"),
+                components: oats("40"), product: first, now: when)
+            await deliver(at: when)
+
+            XCTAssertEqual(writer.saved.map(\.syncIdentifier), [proteinID], "only what Health supports")
+            XCTAssertEqual(writer.saved.map(\.amount), [dec("5.2")])
+            let sent = String(decoding: try XCTUnwrap(transport.sentBatches.first), as: UTF8.self)
+            XCTAssertTrue(sent.contains("creatine"), sent)
+
+            let batches = transport.sentBatches.count
+            await deliver(at: when)
+            XCTAssertEqual(writer.saved.count, 1, "a repeated pass writes nothing again")
+            XCTAssertEqual(transport.sentBatches.count, batches)
+
+            // A newer catalog version used by another entry leaves the first one as it was logged.
+            try store.create(
+                Intake(id: otherIntakeID, category: "food", occurredAt: when, timeZoneIdentifier: "UTC"),
+                components: oats("100"), product: product("snap-2", version: "2", protein: "20"), now: when)
+            XCTAssertEqual(try store.revisions(of: intakeID).map(\.productSnapshotID), ["snap-1"])
+            let frozen = try await totals.totals(intakeID: intakeID, revision: 1)
+            XCTAssertEqual(frozen["protein"], .known(dec("5.2"), .g))
+
+            try store.edit(
+                intakeID: intakeID, components: oats("80"), product: first, changeReason: "portion",
+                now: when.addingTimeInterval(60), occurredAt: nil, timeZoneIdentifier: nil)
+            await deliver(at: when.addingTimeInterval(60))
+            let latest = writer.saved.last { $0.syncIdentifier == proteinID }
+            XCTAssertEqual(latest?.amount, dec("10.4"), "the edit replaces the amount rather than adding to it")
+            XCTAssertEqual(latest?.syncVersion, 2)
+            let edited = try IntakeContextJSONReader.read(try XCTUnwrap(transport.sentBatches.last))
+            XCTAssertTrue(
+                (edited.array("operations") ?? []).contains { $0.integer("revision") == 2 },
+                "the receiver was sent the edit")
+
+            try store.delete(intakeID: intakeID, now: when.addingTimeInterval(120))
+            await deliver(at: when.addingTimeInterval(3_600))
+            XCTAssertTrue(writer.deleted.contains(proteinID))
+            let removed = try IntakeContextJSONReader.read(try XCTUnwrap(transport.sentBatches.last))
+            XCTAssertEqual(
+                (removed.array("operations") ?? []).map { $0.string("operation") }, ["delete"],
+                "the receiver was sent the delete")
+            XCTAssertEqual(try store.pendingOutbox().filter { $0.intakeID == intakeID }, [])
+        }
     }
 
     /// A delete is sent as a tombstone above the revision it retracts, and it is delivered like any other
