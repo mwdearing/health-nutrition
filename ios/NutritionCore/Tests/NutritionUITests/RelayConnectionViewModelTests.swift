@@ -290,6 +290,15 @@ final class RelayConnectionViewModelTests: XCTestCase {
         XCTAssertFalse(model.tokenMayRemain)
     }
 
+    func testARefreshDropsTheRemovalOfferOnceNothingIsLeft() {
+        let model = makeModel(store: FailingStore(), consent: InMemoryRelayConsentStore())
+        model.afterErase(leftBehind: ["relay connection"])
+
+        model.refresh()
+
+        XCTAssertFalse(model.tokenMayRemain)
+    }
+
     func testAnEraseThatCouldNotRemoveTheConnectionSaysSo() {
         let model = makeModel(store: FailingStore(), consent: InMemoryRelayConsentStore())
 
