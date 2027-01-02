@@ -75,7 +75,6 @@ public struct RelayDeliveryRunner: Sendable {
         guard await !isBusy() else { return [] }
         guard let connection = try? link.activeConnection() else { return [] }
         if let pause = link.pause, pause.until > now { return [] }
-        let link = self.link
         let worker = RelayDeliveryWorker(
             store: store,
             transport: transport(connection),
