@@ -128,6 +128,10 @@ public typealias RelayTokenProvider = @Sendable () async throws -> String
     /// for a whole batch at packing time, and it reports whether it created the record — so only a record this
     /// run wrote is ever released, and an operation whose piece never carries it keeps nothing on record.
 public protocol RelayDeliveryStore: JournalDeliverySuspension, JournalTombstoneSource {
+    /// Takes one unsent operation off the queue for good: its destination reads as not connected, never as
+    /// sent. An operation that is no longer queued is left alone.
+    func withdraw(operationID: String) throws
+
     /// The instant the intake was deleted, as the queued delete row recorded it, or nil when it recorded
     /// none. A nil delete is delivered from the journal's own last-revision record rather than stranded.
     func deletionInstant(operationID: String) throws -> Date?
@@ -319,9 +323,7 @@ public struct RelayDeliveryWorker: Sendable {
                 continue
             case .earlier:
                 for operation in queuedByIntake[intakeID] ?? [] {
-                    outcomes.append(acknowledge(
-                        operation, now: now,
-                        outcome: .superseded(operationID: operation.operationID, detail: nil)))
+                    outcomes.append(withdraw(operation))
                 }
                 continue
             case .covered:
@@ -1133,7 +1135,12 @@ public struct RelayDeliveryWorker: Sendable {
                 // nothing on record.
                 release(prepared)
                 let half = ready.count / 2
-                let head = await transmit(Array(ready[..<half]), credential: credential, now: now)
+                // **The token is asked for again before each piece.** The refused request may have hung for a
+                // long time, and a disconnect in it must send nothing further.
+                guard let headCredential = try? await token() else {
+                    return RelayBatchResult(deliveries: prepared.deliveries, stopsTheRun: true)
+                }
+                let head = await transmit(Array(ready[..<half]), credential: headCredential, now: now)
                 // **A refused token or a rate limit on the head stops the split there.** The rest of the run
                 // carries the same token to the same receiver, so sending the tail would be one more request
                 // refused for the same reason, and its operations would be recorded against a credential or a
@@ -1161,7 +1168,10 @@ public struct RelayDeliveryWorker: Sendable {
                 var deliveries = prepared.deliveries + head.deliveries
                 deliveries.append(contentsOf: blocked)
                 if !sendable.isEmpty {
-                    let sent = await transmit(sendable, credential: credential, now: now)
+                    guard let tailCredential = try? await token() else {
+                        return RelayBatchResult(deliveries: deliveries, stopsTheRun: true)
+                    }
+                    let sent = await transmit(sendable, credential: tailCredential, now: now)
                     deliveries.append(contentsOf: sent.deliveries)
                     return RelayBatchResult(deliveries: deliveries, stopsTheRun: sent.stopsTheRun)
                 }
@@ -1502,6 +1512,17 @@ public struct RelayDeliveryWorker: Sendable {
     }
 
     // MARK: - Recording
+
+    /// Settles an operation that is never going to be sent.
+    private func withdraw(_ operation: OutboxOperation) -> RelayDeliveryOutcome {
+        do {
+            try store.withdraw(operationID: operation.operationID)
+            return .superseded(operationID: operation.operationID, detail: nil)
+        } catch {
+            return .notAcknowledged(
+                operationID: operation.operationID, detail: "the journal could not take the operation off the queue")
+        }
+    }
 
     /// Acknowledges a delivered row, so `pendingOutbox()` stops offering it.
     ///

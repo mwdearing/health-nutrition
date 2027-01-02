@@ -298,10 +298,28 @@ public struct RelayLink: Sendable {
     /// still goes. Any other connect starts from `now`: nothing logged earlier is sent to it.
     public func connect(_ connection: RelayConnection, now: Date = Date()) throws {
         let earlier = consent.grantedSince
-        let sameReceiver = earlier != nil && (try? connections.load())?.baseURL == connection.baseURL
+        if earlier != nil, (try? connections.load())?.baseURL == connection.baseURL {
+            // A failed save keeps the old token, so nothing about the consent changes. A saved one ends
+            // any pause, so the receiver is asked again.
+            try connections.save(connection)
+            consent.setPause(nil)
+            return
+        }
         consent.revoke()
         try connections.save(connection)
-        consent.grant(since: sameReceiver ? earlier ?? now : now)
+        consent.grant(since: now)
+    }
+
+    /// The address of the stored connection, with or without consent.
+    public func storedAddress() throws -> URL? {
+        try connections.load()?.baseURL
+    }
+
+    /// Whether the phone holds a connection that is not in use, as after a reinstall. One that cannot be read
+    /// counts, so it can still be removed.
+    public var holdsUnusedConnection: Bool {
+        guard !consent.isGranted else { return false }
+        do { return try connections.load() != nil } catch { return true }
     }
 
     /// Whether an entry first logged at `loggedAt` is one the current connection may be sent.

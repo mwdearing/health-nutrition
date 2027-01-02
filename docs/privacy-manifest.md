@@ -55,7 +55,11 @@ The request includes the food's USDA ID, not the amount you enter. The USDA key
 travels in a request header, and a failed request only means those units are not
 offered.
 
-The HealthRelay destination is unavailable in this version. After the person
+The HealthRelay destination is off until the person connects a receiver they run themselves. Entries logged
+from then on, with their edits and deletes, are sent to that receiver over HTTPS. The developer and the
+project's partners cannot access it. How App Privacy answers should describe this is the owner's decision.
+
+After the person
 connects Apple Health in Settings and allows it, nutrients from
 real logged food and water entries are written to HealthKit on the device. That
 is not data collection: nothing is uploaded. The app reads back the

@@ -73,6 +73,15 @@ public struct RelayDeliveryRunner: Sendable {
         self.isBusy = isBusy
     }
 
+    /// Takes everything still queued for the relay off the queue, after a disconnect. It does not wait for a
+    /// pass in progress, which may be waiting on a receiver that never answers.
+    public func withdrawQueued() {
+        // A store that cannot be read keeps its rows; a later connect settles them unsent.
+        for operation in (try? store.pendingOutbox()) ?? [] where operation.destination == .relay {
+            try? store.withdraw(operationID: operation.operationID)
+        }
+    }
+
     @discardableResult
     public func run(now: Date) async -> [RelayDeliveryOutcome] {
         await passes.enter()

@@ -86,6 +86,13 @@ final class SettingsPushKeepsExportUITests: XCTestCase {
         let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Your journal stays on this device")).firstMatch
         scroll(to: privacy, in: app, down: false)
         XCTAssertTrue(privacy.exists && privacy.isHittable, "no Privacy row in Settings\n\(app.debugDescription)")
+        // A row partly under the navigation bar counts as hittable, but a tap at its middle lands on the bar.
+        let bar = app.navigationBars["Settings"]
+        var nudges = 0
+        while privacy.frame.minY < bar.frame.maxY, nudges < 3 {
+            app.swipeDown(velocity: .slow)
+            nudges += 1
+        }
         privacy.tap()
         goBack(from: "Privacy", in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "did not return to the Settings form")

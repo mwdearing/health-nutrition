@@ -266,7 +266,10 @@ struct RootView: View {
                         onSaved: { self.saveNotice = SaveNotice(SaveLabels.entrySaved) },
                         // A re-armed delivery is sent by the next pass, so one is run now; the open entry
                         // reloads its own model when it settles, so it shows what the pass decided.
-                        onRetried: { await healthKitDeliveryStatus.runAndSettle() }
+                        onRetried: {
+                            await healthKitDeliveryStatus.runAndSettle()
+                            await services.relayDelivery.run(now: Date())
+                        }
                     )
                 }
             }
@@ -287,6 +290,8 @@ struct RootView: View {
                 AppSettingsView(
                     goals: services.goals, connections: connections, reminders: services.reminders,
                     account: services.account, appleHealth: services.appleHealth,
+                    relay: services.relayConnectionModel,
+                    appBundleID: Bundle.main.bundleIdentifier ?? "",
                     medicationLog: services.medicationLog,
                     now: { Date() }, opensGoals: settingsOpensGoals,
                     onShowWelcome: { self.welcomeAfterSettings = true; self.showingSettings = false },
@@ -758,7 +763,10 @@ struct RootView: View {
     /// changes, and a retry that is not due yet is left to the next foreground rather than polled.
     private func deliverToHealthKit(now: Date = Date()) {
         Task { await healthKitDeliveryStatus.run(now: now, automatic: true) }
-        Task { await services.relayDelivery.run(now: now) }
+        Task {
+            await services.relayDelivery.run(now: now)
+            services.relayConnectionModel.refresh()
+        }
     }
 }
 

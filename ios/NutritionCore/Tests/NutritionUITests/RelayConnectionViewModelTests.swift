@@ -48,7 +48,7 @@ final class RelayConnectionViewModelTests: XCTestCase {
         await model.connect()
 
         XCTAssertEqual(model.state, .connected)
-        XCTAssertEqual(model.statusMessage, "Connected.")
+        XCTAssertEqual(model.statusMessage, "On. New entries are sent to your receiver.")
         XCTAssertTrue(consent.isGranted)
         XCTAssertEqual(model.tokenInput, "")
         XCTAssertNil(model.errorMessage)
@@ -83,6 +83,26 @@ final class RelayConnectionViewModelTests: XCTestCase {
         XCTAssertFalse(consent.isGranted)
         XCTAssertNil(try store.inner.load())
         XCTAssertEqual(model.tokenInput, token, "kept, so the person can try again")
+        await gate.leave()
+    }
+
+    func testADisconnectDoesNotWaitForARunThatIsStillSending() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let gate = DeliveryRunGate()
+        let model = makeModel(store: store, consent: consent, gate: gate)
+        await model.connect()
+        var withdrawn = 0
+        model.didDisconnect = { withdrawn += 1 }
+        await gate.enter()
+
+        await model.disconnect()
+
+        XCTAssertFalse(consent.isGranted)
+        XCTAssertNil(try store.inner.load())
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertEqual(withdrawn, 1)
         await gate.leave()
     }
 
@@ -159,7 +179,9 @@ final class RelayConnectionViewModelTests: XCTestCase {
 
     func testEveryPauseReasonHasItsOwnSentence() async {
         let expected: [(RelayNegotiation.PauseReason, String)] = [
-            (.tokenRejected, "Paused. The receiver refused the token. Enter a new one."),
+            (.tokenRejected,
+             "Paused. The receiver refused the token. Enter a new one, and check that the receiver was set up "
+                 + "for the producer id nutrition-app."),
             (.routesOff,
              "Paused. The receiver is not accepting meal data. Check the address and the receiver's settings."),
             (.otherContract(schema: "other"), "Paused. The receiver uses a different data format."),
@@ -173,6 +195,82 @@ final class RelayConnectionViewModelTests: XCTestCase {
             XCTAssertEqual(model.state, .paused(reason))
             XCTAssertEqual(model.statusMessage, sentence)
         }
+    }
+
+    func testAFailedTokenReplaceKeepsTheOldConnectionInUse() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+        await model.connect()
+        store.failsSave = true
+        model.tokenInput = token
+
+        await model.replaceToken()
+
+        XCTAssertEqual(model.errorMessage, "The new token could not be saved. The old one is still in use.")
+        XCTAssertEqual(model.state, .connected)
+        XCTAssertTrue(consent.isGranted)
+    }
+
+    func testAReplacedTokenKeepsTheAddressAndStartsAPass() async throws {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+        await model.connect()
+        let since = consent.grantedSince
+        var passes = 0
+        model.didConnect = { passes += 1 }
+        let next = "hri_" + String(repeating: "b", count: 43)
+        model.tokenInput = next
+
+        await model.replaceToken()
+
+        let stored = try XCTUnwrap(try store.inner.load())
+        XCTAssertEqual(stored.baseURL.absoluteString, address)
+        XCTAssertEqual(stored.token.value, next)
+        XCTAssertEqual(model.receiverHost, "receiver.example")
+        XCTAssertEqual(passes, 1)
+        XCTAssertEqual(consent.grantedSince, since, "older entries stay unsent")
+    }
+
+    func testAnUnreadableConnectionIsNotReplaced() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: store, consent: consent)
+        await model.connect()
+        store.failsLoad = true
+        model.tokenInput = token
+
+        await model.replaceToken()
+
+        XCTAssertEqual(model.state, .unreadable)
+        XCTAssertTrue(consent.isGranted)
+    }
+
+    func testATokenLeftWithoutConsentIsOfferedForRemoval() async throws {
+        let store = FailingStore()
+        try store.inner.save(RelayConnection(address: address, token: RelayIntakeToken(token)))
+        let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
+
+        model.refresh()
+
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertTrue(model.tokenMayRemain)
+        await model.disconnect()
+        XCTAssertFalse(model.tokenMayRemain)
+        XCTAssertNil(try store.inner.load())
+    }
+
+    func testTheScreenSaysWhatIsSentAndWhatStays() {
+        XCTAssertEqual(
+            RelayConnectionView.sentText,
+            "Each entry you log after connecting is sent to your receiver: its name and item names, category, "
+                + "serving, nutrients and amounts, time and time zone, the ids of the Apple Health samples written "
+                + "for it, and ids for this app and installation. Later edits and deletes of those entries are sent too.")
+        XCTAssertEqual(
+            RelayConnectionView.limitsText,
+            "Entries logged before you connected are not sent. Disconnect stops sending and removes the token from "
+                + "this phone. What was already sent stays on your receiver, and later changes to it are not sent.")
     }
 
     func testAfterAnEraseTheStatusAndTheTypedInputAreCurrent() async {

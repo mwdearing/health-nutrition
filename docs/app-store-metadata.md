@@ -12,9 +12,9 @@ changes. Nothing here claims a score, advice or a medical effect, and the verb f
 | Subtitle | 28 | 30 |
 | Promotional text | 167 | 170 |
 | Keywords | 90 | 100 |
-| Description | 2647 | 4000 |
+| Description | 2776 | 4000 |
 | What's New | 324 | 4000 |
-| Review notes | 3245 | 4000 |
+| Review notes | 3784 | 4000 |
 
 Counts are Unicode characters as Python's `len` reports them, not counting the trailing newline. The keyword field counts the commas.
 
@@ -38,7 +38,7 @@ Apple indexes the name and subtitle too, so `log`, `water`, `nutrition` and the 
 
 ## Description
 
-Health Nutrition is a private food, drink and supplement journal. Log what you have, see your day against goals you set, and keep it all on your phone.
+Health Nutrition is a private food, drink and supplement journal. Log what you have, see your day against goals you set, and keep it on your phone unless you connect your own receiver.
 
 LOG IT YOUR WAY
 - Scan a package barcode (look-up in the community catalog needs an account), scan a Nutrition Facts or Supplement Facts label, search foods by name, or type it in.
@@ -69,7 +69,7 @@ MORE
 - Erase all data in Settings removes the journal and other app data on this device. It does not remove samples already written to Apple Health or shared catalog submissions.
 
 PRIVATE BY DESIGN
-- Your journal is stored on this device. The app has no ads and no analytics, and it does not track you across other apps or sites.
+- Your journal is stored on this device. If you connect your own HealthRelay receiver, entries you log from then on are also sent to it. The app has no ads and no analytics, and it does not track you across other apps or sites.
 - Lookups send only what you submit: the barcode (to the community catalog, when signed in) or the words you search for (to the food databases, and to the project's server when signed in).
 - An account is optional. Sign in with Apple or an emailed code only if you want to share product labels with the community catalog, look up a barcode there or search shared products by name.
 
@@ -122,6 +122,8 @@ How to see the main flow: on Today, tap the in-app button labeled "Add food, dri
 Apple Health (HealthKit): off until the user taps Connect Apple Health in Settings. It is used only for nutrition logging: (1) it writes the nutrients and water of entries the user logs, and removes them again when the user edits or deletes an entry; (2) after the user connects, it reads the nutrient types it writes so Today's totals include nutrition other apps logged; (3) only if the user taps Show steps, activity and weight on Today, it reads steps, active energy and weight to show them there, and height to prefill goal setup (height is not saved). Nothing read from Health is uploaded; the totals shown on the phone can also appear on the Home Screen widgets and a paired Apple Watch. No Health data is used for advertising, tracking or sold or shared with third parties.
 
 Camera: used only to scan a package barcode or read a Nutrition Facts or Supplement Facts label on the device. No image is stored or sent by the app. A rare camera check can also appear inside the hCaptcha challenge for an emailed sign-in code; that check runs in hCaptcha's own view.
+
+HealthRelay: off until the person connects a receiver they run themselves, in Settings > Connections, with its https address and a token. From then on, entries they log, and later edits and deletes of them, are sent to that receiver: names, category, serving, nutrients and amounts, time and time zone, Apple Health sample ids, and ids for the app and installation. The developer cannot access the receiver. It is not needed to review the app.
 
 Medication log: off until the person turns on the Medication log switch in Settings > Units and logging. While it is on, it keeps the medications the person names (each with a unit and an optional schedule in days) and the doses the person types (amount, time, an optional site and an optional note). The site is never shown back in the log. Each medication has a history with edit and delete. Today shows a tile for it, the weight chart marks the days that have a logged dose, and the journal export carries it, with an add-only restore: it never replaces a row on the device, adds the medications and doses in the file that are not on the device, including ones deleted since the file was made, and the restore screen says so. Erase all data removes it. It stays on this device: it is not written to Apple Health and not sent to any server. It does not give medical advice, suggest doses, grade adherence or send reminders.
 
