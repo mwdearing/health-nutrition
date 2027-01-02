@@ -2046,7 +2046,8 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
     public func withdraw(operationID: String) throws {
         try commit { context in
             guard let row = try Self.outboxRecord(operationID, in: context), row.acknowledgedAt == nil else { return }
-            try Self.setProjectionState(.disabled, of: row, in: context)
+            // Superseded ones too: an Undo can bring an older projection back, and it has no queue row now.
+            try Self.setProjectionState(.disabled, of: row, in: context, includingSuperseded: true)
             context.delete(row)
         }
     }

@@ -273,7 +273,10 @@ final class AppServices {
             isBusy: { await MainActor.run { !busyConnections.canExport } })
         self.relayDelivery = relayDelivery
         relayConnectionModel.didConnect = { _ = await relayDelivery.run(now: Date()) }
-        relayConnectionModel.didDisconnect = { relayDelivery.withdrawQueued() }
+        relayConnectionModel.didDisconnect = {
+            // One save per queued operation, so off the main actor.
+            await Task.detached { relayDelivery.withdrawQueued() }.value
+        }
         let healthKitDeliveryStatus = HealthKitDeliveryStatus(
             healthKitDelivery: healthKitDelivery, store: journalStore, accessDefaults: .standard)
         self.healthKitDeliveryStatus = healthKitDeliveryStatus

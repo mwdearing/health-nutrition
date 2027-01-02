@@ -991,6 +991,23 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertTrue(outcomes.allSatisfy { $0.isResolved }, "every operation was delivered: \(outcomes)")
     }
 
+    /// A token that stops being given, as after a disconnect, ends a split: neither half is sent.
+    func testADisconnectBeforeASplitSendsNoFurtherPiece() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(id: intakeID), components: components(), product: nil, now: when)
+        try store.create(sampleIntake(id: otherIntakeID), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answer(.init(statusCode: 413, error: "too_many_operations"))
+        transport.answerEverythingAccepted()
+
+        _ = await makeWorker(store: store, transport: transport, token: {
+            guard transport.sendCallCount == 0 else { throw URLError(.userAuthenticationRequired) }
+            return "synthetic-test-token"
+        }).runOnce(now: when)
+
+        XCTAssertEqual(transport.sendCallCount, 1)
+    }
+
     /// A single operation cannot be split, so a 413 for it is permanent: the payload itself is what the
     /// receiver refuses, and no smaller request exists.
     func testA413ForOneOperationIsPermanentRatherThanRetried() async throws {

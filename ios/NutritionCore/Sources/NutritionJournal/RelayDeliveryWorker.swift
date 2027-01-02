@@ -1135,7 +1135,12 @@ public struct RelayDeliveryWorker: Sendable {
                 // nothing on record.
                 release(prepared)
                 let half = ready.count / 2
-                let head = await transmit(Array(ready[..<half]), credential: credential, now: now)
+                // **The token is asked for again before each piece.** The refused request may have hung for a
+                // long time, and a disconnect in it must send nothing further.
+                guard let headCredential = try? await token() else {
+                    return RelayBatchResult(deliveries: prepared.deliveries, stopsTheRun: true)
+                }
+                let head = await transmit(Array(ready[..<half]), credential: headCredential, now: now)
                 // **A refused token or a rate limit on the head stops the split there.** The rest of the run
                 // carries the same token to the same receiver, so sending the tail would be one more request
                 // refused for the same reason, and its operations would be recorded against a credential or a
@@ -1163,7 +1168,10 @@ public struct RelayDeliveryWorker: Sendable {
                 var deliveries = prepared.deliveries + head.deliveries
                 deliveries.append(contentsOf: blocked)
                 if !sendable.isEmpty {
-                    let sent = await transmit(sendable, credential: credential, now: now)
+                    guard let tailCredential = try? await token() else {
+                        return RelayBatchResult(deliveries: deliveries, stopsTheRun: true)
+                    }
+                    let sent = await transmit(sendable, credential: tailCredential, now: now)
                     deliveries.append(contentsOf: sent.deliveries)
                     return RelayBatchResult(deliveries: deliveries, stopsTheRun: sent.stopsTheRun)
                 }

@@ -39,7 +39,7 @@ public final class RelayConnectionViewModel: ObservableObject {
     public var didConnect: @MainActor () async -> Void = {}
 
     /// Runs after a disconnect, even one that could not remove the token: sending is off either way.
-    public var didDisconnect: @MainActor () -> Void = {}
+    public var didDisconnect: @MainActor () async -> Void = {}
 
     /// True while Erase all data or a restore runs. Set by the app once the model that knows is built.
     public var isBusy: @MainActor () -> Bool = { false }
@@ -164,8 +164,9 @@ public final class RelayConnectionViewModel: ObservableObject {
             tokenMayRemain = true
             errorMessage = Self.removeFailedMessage
         }
-        didDisconnect()
+        // The screen reads off at once; `isWorking` holds a reconnect back until the queue is cleared.
         refresh()
+        await didDisconnect()
     }
 
     /// Changes the stored connection while holding the relay gate, so no run is using it. A run still going
