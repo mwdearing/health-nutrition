@@ -397,6 +397,20 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
     }
 
+    func testNothingRunsWhileDataIsBeingErasedOrRestored() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        let runner = RelayDeliveryRunner(
+            store: store, link: try connectedLink(at: when), gate: DeliveryRunGate(),
+            writerBundleID: "com.example.nutrition", transport: { _ in transport }, isBusy: { true })
+
+        let outcomes = await runner.run(now: when)
+
+        XCTAssertEqual(outcomes, [])
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }.count, 1)
+    }
+
     func testARefusedTokenPausesUntilANewConnect() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(), components: components(), product: nil, now: when)

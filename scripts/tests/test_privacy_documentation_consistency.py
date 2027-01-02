@@ -165,11 +165,10 @@ def test_privacy_and_erase_copy_follow_current_source_keys_and_boundaries() -> N
     assert "healthkit and relay settings" not in accounts
     assert "connection settings and export files are stored" not in privacy
     assert "applehealthavailable = false" in view_model.lower()
-    assert "healthrelayavailable = false" in view_model.lower()
     assert "@published public var applehealthenabled = false" in view_model.lower()
-    assert "@published public var healthrelayenabled = false" in view_model.lower()
     assert "off until you tap connect apple health" in privacy
-    assert "not saved as a connection setting" in privacy
+    assert "healthrelay is off until you connect a receiver of your own" in privacy
+    assert "entries logged before you connected are not sent" in privacy
     assert "reviewed by the catalog owner" in accounts
     assert "community agreement does not verify" in accounts
     assert "five people" not in accounts and "five accounts" not in accounts
@@ -184,6 +183,7 @@ def test_privacy_and_erase_copy_follow_current_source_keys_and_boundaries() -> N
         assert phrase in summary
     assert "share labels" not in summary
     assert "nothing read from health is uploaded" in summary and "paired apple watch" in summary
+    assert "healthrelay receiver of your own" in summary
     assert "leaves the device" not in summary
     assert "plus steps, activity and weight" not in summary
     assert "nothing is uploaded" not in summary

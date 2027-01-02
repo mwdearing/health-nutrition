@@ -87,21 +87,18 @@ final class ConnectionsPrivacyViewModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
         XCTAssertEqual(model.entryCount, 0)
         XCTAssertFalse(model.appleHealthEnabled)
-        XCTAssertFalse(model.healthRelayEnabled)
     }
 
-    func testBothConnectionsAreListedButUnavailableAndSwitchingThemOnStaysOff() {
+    func testTheListedConnectionIsUnavailableAndSwitchingItOnStaysOff() {
         let model = ConnectionsPrivacyViewModel(goals: InMemoryGoalStore(), store: filledStore())
         let connections = model.connections
-        XCTAssertEqual(connections.map(\.title), ["Apple Health", "HealthRelay"])
+        XCTAssertEqual(connections.map(\.title), ["Apple Health"])
         XCTAssertTrue(connections.allSatisfy { !$0.isAvailable })
         XCTAssertTrue(connections.allSatisfy { !$0.isEnabled })
         XCTAssertTrue(connections.allSatisfy { !$0.arrivingNote.isEmpty })
         XCTAssertFalse(ConnectionsPrivacyViewModel.appleHealthAvailable)
-        XCTAssertFalse(ConnectionsPrivacyViewModel.healthRelayAvailable)
         // Even if a switch were moved, an unavailable connection stays off.
         model.appleHealthEnabled = true
-        model.healthRelayEnabled = true
         XCTAssertTrue(model.connections.allSatisfy { !$0.isEnabled })
     }
 

@@ -15,8 +15,8 @@ disconnect, or a connect to another address, starts over, so nothing logged earl
 includes later edits and deletes of those entries.
 
 ## When it runs
-Nothing is sent until the person connects a receiver, and no screen offers that yet. `RelayDeliveryRunner`
-runs after the journal changes, beside the Health pass. It takes the connection once per run, and its
+Nothing is sent until the person connects a receiver in Settings. `RelayDeliveryRunner`
+runs after a connect, after a retry and after the journal changes, beside the Health pass. It takes the connection once per run, and its
 token provider refuses if the connection changed since, so a token never goes to another address. A
 refused token pauses delivery until a new connect; any other pause is asked again after an hour.
 
@@ -293,6 +293,8 @@ Swift tests run in macOS CI; the acceptance for this package is static.
 
 ## The connection model
 
-`RelayConnectionViewModel` connects, reports status and disconnects. No screen shows it and it sends nothing.
+`RelayConnectionViewModel` connects, replaces the token, reports status and disconnects;
+`RelayConnectionView` is its screen. A new token for the address in use keeps the instant consent was given. A
+stored connection that cannot be read is not replaced, and a token left without consent is offered for removal.
 Connect and Disconnect hold the relay gate, so no run is using the stored connection while it changes. If a run
 is still going after the wait, or Erase all data or a restore is running, nothing is changed.

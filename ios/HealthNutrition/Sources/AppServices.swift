@@ -272,6 +272,7 @@ final class AppServices {
             transport: { RelayHTTPTransport(connection: $0) },
             isBusy: { await MainActor.run { !busyConnections.canExport } })
         self.relayDelivery = relayDelivery
+        relayConnectionModel.didConnect = { _ = await relayDelivery.run(now: Date()) }
         let healthKitDeliveryStatus = HealthKitDeliveryStatus(
             healthKitDelivery: healthKitDelivery, store: journalStore, accessDefaults: .standard)
         self.healthKitDeliveryStatus = healthKitDeliveryStatus

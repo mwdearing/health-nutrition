@@ -11,6 +11,8 @@ public struct AppSettingsView: View {
     private let reminders: ReminderController?
     private let account: AccountViewModel?
     private let appleHealth: AppleHealthConnectionViewModel?
+    private let relay: RelayConnectionViewModel?
+    private let appBundleID: String
     private let medicationLog: MedicationLogViewModel?
     private let now: () -> Date
     private let opensGoals: Bool
@@ -25,6 +27,7 @@ public struct AppSettingsView: View {
         reminders: ReminderController? = nil,
         account: AccountViewModel? = nil,
         appleHealth: AppleHealthConnectionViewModel? = nil,
+        relay: RelayConnectionViewModel? = nil, appBundleID: String = "",
         medicationLog: MedicationLogViewModel? = nil,
         now: @escaping () -> Date = { Date() }, opensGoals: Bool = false,
         onShowWelcome: (() -> Void)? = nil,
@@ -36,6 +39,8 @@ public struct AppSettingsView: View {
         self.reminders = reminders
         self.account = account
         self.appleHealth = appleHealth
+        self.relay = relay
+        self.appBundleID = appBundleID
         self.medicationLog = medicationLog
         self.now = now
         self.opensGoals = opensGoals
@@ -47,7 +52,8 @@ public struct AppSettingsView: View {
     public var body: some View {
         if let connections {
             SettingsContent(model: AppSettingsViewModel(connections: connections, goals: goals, reminders: reminders, account: account),
-                            appleHealth: appleHealth, medicationLog: medicationLog,
+                            appleHealth: appleHealth, relay: relay, appBundleID: appBundleID,
+                            medicationLog: medicationLog,
                             now: now, opensGoals: opensGoals, onShowWelcome: onShowWelcome,
                             onShowGettingStarted: onShowGettingStarted, gettingStarted: gettingStarted)
         }
@@ -106,6 +112,27 @@ private struct AppleHealthRows: View {
     }
 }
 
+/// The Settings row that opens the receiver's screen, with its current status.
+private struct RelayRow: View {
+    @ObservedObject var model: RelayConnectionViewModel
+    let appBundleID: String
+
+    var body: some View {
+        NavigationLink {
+            RelayConnectionView(model: model, appBundleID: appBundleID)
+        } label: {
+            VStack(alignment: .leading, spacing: DesignSpacing.xs) {
+                HStack(spacing: DesignSpacing.m) {
+                    IconWell(systemName: "antenna.radiowaves.left.and.right", size: .small)
+                    Text(ConnectionsPrivacyViewModel.healthRelayTitle)
+                }
+                Text(model.statusMessage).font(.footnote).foregroundStyle(TokenColors.textSecondary)
+            }
+        }
+        .onAppear { self.model.refresh() }
+    }
+}
+
 private struct SettingsContent: View {
     @StateObject private var model: AppSettingsViewModel
     @Environment(\.dismiss) private var dismiss
@@ -120,6 +147,8 @@ private struct SettingsContent: View {
     @State private var importReadGate = JournalImportReadGate()
     @State private var importReadTask: Task<Data, Error>?
     private let appleHealth: AppleHealthConnectionViewModel?
+    private let relay: RelayConnectionViewModel?
+    private let appBundleID: String
     private let medicationLog: MedicationLogViewModel?
     private let now: () -> Date
     private let onShowWelcome: (() -> Void)?
@@ -128,6 +157,7 @@ private struct SettingsContent: View {
 
     init(
         model: AppSettingsViewModel, appleHealth: AppleHealthConnectionViewModel? = nil,
+        relay: RelayConnectionViewModel? = nil, appBundleID: String = "",
         medicationLog: MedicationLogViewModel? = nil,
         now: @escaping () -> Date, opensGoals: Bool,
         onShowWelcome: (() -> Void)? = nil,
@@ -136,6 +166,8 @@ private struct SettingsContent: View {
     ) {
         _model = StateObject(wrappedValue: model)
         self.appleHealth = appleHealth
+        self.relay = relay
+        self.appBundleID = appBundleID
         self.medicationLog = medicationLog
         _showingGoals = State(initialValue: opensGoals && model.goals != nil)
         self.now = now
@@ -196,10 +228,13 @@ private struct SettingsContent: View {
                     reminderRows
                 }
             }
-            if appleHealth != nil {
+            if appleHealth != nil || relay != nil {
                 Section("Connections") {
                     if let appleHealth {
                         AppleHealthRows(model: appleHealth)
+                    }
+                    if let relay {
+                        RelayRow(model: relay, appBundleID: appBundleID)
                     }
                 }
             }

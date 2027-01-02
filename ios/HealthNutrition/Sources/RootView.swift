@@ -266,7 +266,10 @@ struct RootView: View {
                         onSaved: { self.saveNotice = SaveNotice(SaveLabels.entrySaved) },
                         // A re-armed delivery is sent by the next pass, so one is run now; the open entry
                         // reloads its own model when it settles, so it shows what the pass decided.
-                        onRetried: { await healthKitDeliveryStatus.runAndSettle() }
+                        onRetried: {
+                            await services.relayDelivery.run(now: Date())
+                            await healthKitDeliveryStatus.runAndSettle()
+                        }
                     )
                 }
             }
@@ -287,6 +290,8 @@ struct RootView: View {
                 AppSettingsView(
                     goals: services.goals, connections: connections, reminders: services.reminders,
                     account: services.account, appleHealth: services.appleHealth,
+                    relay: services.relayConnectionModel,
+                    appBundleID: Bundle.main.bundleIdentifier ?? "",
                     medicationLog: services.medicationLog,
                     now: { Date() }, opensGoals: settingsOpensGoals,
                     onShowWelcome: { self.welcomeAfterSettings = true; self.showingSettings = false },

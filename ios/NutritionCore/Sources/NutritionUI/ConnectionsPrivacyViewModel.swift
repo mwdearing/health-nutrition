@@ -114,6 +114,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
         + "If you ask on Today, it also reads steps, activity and weight, and height to fill in goal setup; height is not stored. "
         + "Nothing read from Health is uploaded; today's totals are shown on your Home Screen widgets and your paired Apple Watch. A debug build's HealthKit screen can also write test samples. Erasing journal rows does not remove "
         + "HealthKit samples already written. "
+        + "If you connect a HealthRelay receiver of your own in Settings, each entry you log from then on, and later edits and deletes of it, "
+        + "is sent to that receiver. "
         + "For email sign-in, hCaptcha can process browser/device signals and sends a verification result; a rare "
         + "challenge may request camera access. It does not receive your journal. Export writes a local JSON file for "
         + "a destination you choose in the share sheet."
@@ -172,7 +174,7 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     public static let eraseFooterMessage =
         "Erases the journal, favorites, saved meals, recipes, your supplement list and daily goals this app stores on this device and switches off the daily, water and supplement "
         + "reminders, plus any export file it wrote. A copy you already shared or saved elsewhere — in Files, in mail, in cloud storage "
-        + "or in another app — is not erased: delete it there yourself. Data this app wrote to Apple Health stays there too: delete it in the Health app. Erasing signs you out on this device; "
+        + "or in another app — is not erased: delete it there yourself. Data this app wrote to Apple Health stays there too: delete it in the Health app. Entries already sent to a HealthRelay receiver stay there. Erasing signs you out on this device; "
         + "your community account and any shared labels remain on the server."
     /// Shown when the erase stopped before any store was touched, so nothing has been erased yet.
     public static let eraseNothingErasedMessage = "Nothing was erased. Tap Retry to try again."
@@ -220,9 +222,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     public static let unavailableVersion = "unknown"
     public static let defaultAppVersion = "0.0.0-development"
 
-    /// Both connections are listed but not usable in this release.
+    /// Listed for hosts and tests; Settings has its own rows.
     public static let appleHealthAvailable = false
-    public static let healthRelayAvailable = false
 
     @Published public private(set) var exportState: ConnectionsPrivacyExportState = .idle
     @Published public private(set) var exportFileURL: URL?
@@ -253,9 +254,8 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
     @Published public private(set) var journalRestoreGeneration = 0
     /// True while an erase is running, so an import started in that window is refused rather than racing it.
     @Published public private(set) var isErasing = false
-    /// Switch positions of the two connections. They stay off because the toggles are disabled.
+    /// The switch position of the listed connection. It stays off because the toggle is disabled.
     @Published public var appleHealthEnabled = false
-    @Published public var healthRelayEnabled = false
 
     /// The unit system shown on screen. Written through to the preference store as soon as it is
     /// changed, so a unit chosen here is the unit the other screens read on the next reload.
@@ -589,17 +589,13 @@ public final class ConnectionsPrivacyViewModel: ObservableObject {
 
     public var privacyText: String { Self.privacySummary }
 
-    /// Both connections, in a stable order, for hosts and tests.
+    /// The listed connections, for hosts and tests. The relay has its own screen.
     public var connections: [ConnectionsPrivacyConnection] {
         [
             ConnectionsPrivacyConnection(
                 id: "apple-health", title: Self.appleHealthTitle,
                 detail: "Write entries to the Health app on this device.", isAvailable: Self.appleHealthAvailable,
                 isEnabled: Self.appleHealthAvailable && appleHealthEnabled, arrivingNote: Self.arrivingNote),
-            ConnectionsPrivacyConnection(
-                id: "health-relay", title: Self.healthRelayTitle,
-                detail: "Send entries to your own relay service.", isAvailable: Self.healthRelayAvailable,
-                isEnabled: Self.healthRelayAvailable && healthRelayEnabled, arrivingNote: Self.arrivingNote),
         ]
     }
 

@@ -38,7 +38,7 @@ Apple indexes the name and subtitle too, so `log`, `water`, `nutrition` and the 
 
 ## Description
 
-Health Nutrition is a private food, drink and supplement journal. Log what you have, see your day against goals you set, and keep it all on your phone.
+Health Nutrition is a private food, drink and supplement journal. Log what you have, see your day against goals you set, and keep it on your phone unless you connect your own receiver.
 
 LOG IT YOUR WAY
 - Scan a package barcode (look-up in the community catalog needs an account), scan a Nutrition Facts or Supplement Facts label, search foods by name, or type it in.
@@ -69,7 +69,7 @@ MORE
 - Erase all data in Settings removes the journal and other app data on this device. It does not remove samples already written to Apple Health or shared catalog submissions.
 
 PRIVATE BY DESIGN
-- Your journal is stored on this device. The app has no ads and no analytics, and it does not track you across other apps or sites.
+- Your journal is stored on this device. If you connect your own HealthRelay receiver, entries you log from then on are also sent to it. The app has no ads and no analytics, and it does not track you across other apps or sites.
 - Lookups send only what you submit: the barcode (to the community catalog, when signed in) or the words you search for (to the food databases, and to the project's server when signed in).
 - An account is optional. Sign in with Apple or an emailed code only if you want to share product labels with the community catalog, look up a barcode there or search shared products by name.
 

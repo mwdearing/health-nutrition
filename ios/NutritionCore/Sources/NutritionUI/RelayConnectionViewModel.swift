@@ -2,10 +2,10 @@ import Combine
 import Foundation
 import NutritionJournal
 
-/// Connect, status and disconnect for the relay receiver. No screen shows it yet, and nothing here sends.
+/// Connect, replace the token, status and disconnect for the relay receiver.
 ///
-/// No message, state or error carries the token or the address. A typed token is cleared once it is saved, and
-/// kept after a failed save so the person can try again.
+/// No message, state or error carries the token or the address; only `receiverHost` names the receiver. A typed
+/// token is cleared once it is saved, and kept after a failed save so the person can try again.
 @MainActor
 public final class RelayConnectionViewModel: ObservableObject {
     public enum State: Equatable, Sendable {
@@ -22,6 +22,7 @@ public final class RelayConnectionViewModel: ObservableObject {
     static let sendRunningMessage = "Data is being sent right now, so nothing was changed. Try again."
     static let saveFailedMessage = "The connection could not be saved. Sending is off."
     static let removeFailedMessage = "Sending is off, but the token is still on this phone. Try again."
+    static let replaceFailedMessage = "The new token could not be saved. The old one is still in use."
 
     @Published public var addressInput = ""
     @Published public var tokenInput = ""
@@ -30,6 +31,12 @@ public final class RelayConnectionViewModel: ObservableObject {
     @Published public private(set) var isWorking = false
     /// A removal failed, so Disconnect stays on offer although sending is already off.
     @Published public private(set) var tokenMayRemain = false
+
+    /// The receiver's host, while a connection is in use.
+    @Published public private(set) var receiverHost: String?
+
+    /// Runs after a connection is saved, so what is queued goes without waiting for the next app event.
+    public var didConnect: @MainActor () async -> Void = {}
 
     /// True while Erase all data or a restore runs. Set by the app once the model that knows is built.
     public var isBusy: @MainActor () -> Bool = { false }
@@ -56,7 +63,9 @@ public final class RelayConnectionViewModel: ObservableObject {
             return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
         case .connected: return "Connected."
         case .unreadable: return "The saved connection can't be read right now. Try again."
-        case .paused(.tokenRejected): return "Paused. The receiver refused the token. Enter a new one."
+        case .paused(.tokenRejected):
+            return "Paused. The receiver refused the token. Enter a new one, and check that the receiver was set up "
+                + "for the producer id \(RelayDeliveryRunner.producerID)."
         case .paused(.routesOff):
             return "Paused. The receiver is not accepting meal data. Check the address and the receiver's settings."
         case .paused(.otherContract): return "Paused. The receiver uses a different data format."
@@ -66,11 +75,15 @@ public final class RelayConnectionViewModel: ObservableObject {
     }
 
     public func refresh() {
+        receiverHost = nil
+        // A token left on the phone without consent is still offered for removal.
+        if link.holdsUnusedConnection { tokenMayRemain = true }
         do {
             guard try link.activeConnection() != nil else {
                 state = .notConnected
                 return
             }
+            receiverHost = (try? link.storedAddress())?.host
             state = pauseReason().map(State.paused) ?? .connected
         } catch {
             state = .unreadable
@@ -98,11 +111,40 @@ public final class RelayConnectionViewModel: ObservableObject {
             errorMessage = Self.invalidAddressMessage
             return
         }
-        await change(failure: Self.saveFailedMessage) {
+        await save(connection, failure: Self.saveFailedMessage)
+    }
+
+    /// Saves a new token for the receiver in use. A connection that cannot be read is left as it is.
+    public func replaceToken() async {
+        let token: RelayIntakeToken
+        do {
+            token = try RelayIntakeToken(tokenInput)
+        } catch {
+            errorMessage = Self.invalidTokenMessage
+            return
+        }
+        guard let url = try? link.storedAddress(),
+            let connection = try? RelayConnection(address: url.absoluteString, token: token)
+        else {
+            refresh()
+            errorMessage = Self.replaceFailedMessage
+            return
+        }
+        await save(connection, failure: Self.replaceFailedMessage)
+    }
+
+    private func save(_ connection: RelayConnection, failure: String) async {
+        var saved = false
+        await change(failure: failure) {
             try link.connect(connection)
             tokenInput = ""
+            addressInput = ""
             tokenMayRemain = false
+            saved = true
         }
+        guard saved else { return }
+        await didConnect()
+        refresh()
     }
 
     public func disconnect() async {
