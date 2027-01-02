@@ -770,6 +770,22 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertTrue(reason.hasSuffix("…"), reason)
     }
 
+    func testOnlyARunOfTheTokenBodyLengthIsRemovedFromAResult() async throws {
+        let (store, transport, worker) = try makeWorker()
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let shorter = String(repeating: "b", count: 42)
+        let longer = String(repeating: "c", count: 44)
+        let body = String(repeating: "a", count: 43)
+        transport.answer(.init(results: [.permanentFailure], detail: "\(shorter) \(body) \(longer)"))
+
+        let outcomes = await worker.runOnce(now: when)
+
+        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("a permanent failure must not be retried, got \(outcomes)")
+        }
+        XCTAssertTrue(reason.contains("\(shorter) [token removed] \(longer)"), reason)
+    }
+
     /// One character can be thousands of combining marks, so the cut counts scalars, not characters.
     func testACombiningMarkRunIsCutByScalarsNotCharacters() async throws {
         let (store, transport, worker) = try makeWorker()
@@ -927,6 +943,19 @@ final class RelayDeliveryWorkerTests: XCTestCase {
             return XCTFail("an invalid batch is permanent, got \(outcomes)")
         }
         XCTAssertEqual(reason, "invalid_batch")
+    }
+
+    func testATokenEchoedInA400IsNotKept() async throws {
+        let (store, transport, worker) = try makeWorker()
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        transport.answer(.init(statusCode: 400, error: "bad token hri_" + String(repeating: "a", count: 43)))
+
+        let outcomes = await worker.runOnce(now: when)
+
+        guard case .needsAttention(_, let reason) = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("an invalid batch is permanent, got \(outcomes)")
+        }
+        XCTAssertEqual(reason, "bad token [token removed]")
     }
 
     /// A 5xx is transient: the same bytes are worth sending again on the backoff.

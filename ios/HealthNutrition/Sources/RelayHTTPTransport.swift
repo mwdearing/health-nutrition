@@ -2,7 +2,7 @@ import Foundation
 import NutritionJournal
 import NutritionProviders
 
-/// The connection to one receiver. Nothing creates one yet: the relay destination stays off.
+/// The connection to one receiver, made for each delivery pass while the person has one connected.
 ///
 /// It keeps nothing: no cache, no cookies, no stored credentials. It follows no redirect, so neither the token nor
 /// intake data goes to an address other than the one given.
