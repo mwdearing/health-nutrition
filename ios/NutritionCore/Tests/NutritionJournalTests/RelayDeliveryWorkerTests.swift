@@ -349,6 +349,7 @@ final class RelayDeliveryWorkerTests: XCTestCase {
             return XCTFail("expected the operation to be settled, got \(outcomes)")
         }
         XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }, [])
+        XCTAssertEqual(try relayState(store), [.disabled], "never shown as sent")
     }
 
     func testALinkProjectionOfAnEarlierEntryIsSettledUnsent() async throws {
@@ -365,6 +366,73 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         _ = await worker.runOnce(now: start)
 
         XCTAssertEqual(queue.recorded, [.superseded])
+    }
+
+    /// A send that never answers until the test lets it go.
+    private final class HangingTransport: IntakeContextTransport, @unchecked Sendable {
+        let inner: FakeIntakeContextTransport
+        private let lock = NSLock()
+        private var held: CheckedContinuation<Void, Never>?
+        private var sends = 0
+
+        init(_ inner: FakeIntakeContextTransport) { self.inner = inner }
+
+        var sendCount: Int { lock.withLock { sends } }
+        var isHanging: Bool { lock.withLock { held != nil } }
+
+        func release() {
+            lock.withLock {
+                held?.resume()
+                held = nil
+            }
+        }
+
+        func capabilities(token: String) async throws -> IntakeContextTransportResponse {
+            try await inner.capabilities(token: token)
+        }
+
+        func send(batch: Data, token: String) async throws -> IntakeContextTransportResponse {
+            await withCheckedContinuation { continuation in
+                lock.withLock {
+                    sends += 1
+                    held = continuation
+                }
+            }
+            throw URLError(.timedOut)
+        }
+    }
+
+    private func relayState(_ store: SwiftDataJournalStore) throws -> [DestinationState] {
+        try store.projections(of: intakeID).filter { $0.destination == .relay && $0.isCurrent }.map(\.state)
+    }
+
+    func testADisconnectDuringAHangingSendStopsSendingAndShowsNothingAsWaiting() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = HangingTransport(FakeIntakeContextTransport(capabilities: Self.capabilities()))
+        let link = try connectedLink(at: when)
+        let runner = RelayDeliveryRunner(
+            store: store, link: link, gate: DeliveryRunGate(), writerBundleID: "com.example.nutrition",
+            transport: { _ in transport }, isBusy: { false })
+        let start = when
+        let pass = Task { await runner.run(now: start) }
+        for _ in 0..<500 where !transport.isHanging {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(transport.isHanging)
+
+        try link.disconnect()
+        runner.withdrawQueued()
+
+        XCTAssertNil(try link.activeConnection())
+        XCTAssertEqual(try store.pendingOutbox().filter { $0.destination == .relay }, [])
+        XCTAssertEqual(try relayState(store), [.disabled])
+
+        transport.release()
+        _ = await pass.value
+        _ = await runner.run(now: when.addingTimeInterval(86_400))
+        XCTAssertEqual(transport.sendCount, 1, "no retry after the disconnect")
+        XCTAssertEqual(try relayState(store), [.disabled])
     }
 
     private func makeRunner(
@@ -1234,6 +1302,10 @@ final class RelayDeliveryWorkerTests: XCTestCase {
             }
             if shouldFail { throw failure }
             return try wrapped.activeIntakes()
+        }
+
+        func withdraw(operationID: String) throws {
+            try wrapped.withdraw(operationID: operationID)
         }
 
         func revisions(of intakeID: String) throws -> [IntakeRevision] {

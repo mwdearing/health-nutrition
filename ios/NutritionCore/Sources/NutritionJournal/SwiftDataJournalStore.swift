@@ -2041,6 +2041,16 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
         }
     }
 
+    /// Removes one unacknowledged outbox row and marks its projection `disabled`, in one save, so an operation
+    /// that will never be sent reads as neither waiting nor sent.
+    public func withdraw(operationID: String) throws {
+        try commit { context in
+            guard let row = try Self.outboxRecord(operationID, in: context), row.acknowledgedAt == nil else { return }
+            try Self.setProjectionState(.disabled, of: row, in: context)
+            context.delete(row)
+        }
+    }
+
     /// Deletes acknowledged outbox rows acknowledged strictly more than `days` days before `now` and
     /// returns how many were removed. Nothing else is read or written: unacknowledged rows, intakes,
     /// revisions, tombstones, product snapshots and projections are left as they are.

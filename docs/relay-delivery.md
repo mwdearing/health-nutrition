@@ -299,5 +299,7 @@ Swift tests run in macOS CI; the acceptance for this package is static.
 `RelayConnectionViewModel` connects, replaces the token, reports status and disconnects;
 `RelayConnectionView` is its screen. A new token for the address in use keeps the instant consent was given. A
 stored connection that cannot be read is not replaced, and a token left without consent is offered for removal.
-Connect and Disconnect hold the relay gate, so no run is using the stored connection while it changes. If a run
+Disconnect does not wait: consent goes at once, what is queued for the relay is taken off the queue and reads
+as not connected, and a request already on the wire cannot be recalled. An operation of an earlier connection
+is withdrawn the same way, never recorded as sent. Connect and Replace token hold the relay gate, so no run is using the stored connection while it changes. If a run
 is still going after the wait, or Erase all data or a restore is running, nothing is changed.

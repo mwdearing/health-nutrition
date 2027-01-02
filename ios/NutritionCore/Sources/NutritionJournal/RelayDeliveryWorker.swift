@@ -128,6 +128,10 @@ public typealias RelayTokenProvider = @Sendable () async throws -> String
     /// for a whole batch at packing time, and it reports whether it created the record — so only a record this
     /// run wrote is ever released, and an operation whose piece never carries it keeps nothing on record.
 public protocol RelayDeliveryStore: JournalDeliverySuspension, JournalTombstoneSource {
+    /// Takes one unsent operation off the queue for good: its destination reads as not connected, never as
+    /// sent. An operation that is no longer queued is left alone.
+    func withdraw(operationID: String) throws
+
     /// The instant the intake was deleted, as the queued delete row recorded it, or nil when it recorded
     /// none. A nil delete is delivered from the journal's own last-revision record rather than stranded.
     func deletionInstant(operationID: String) throws -> Date?
@@ -319,9 +323,7 @@ public struct RelayDeliveryWorker: Sendable {
                 continue
             case .earlier:
                 for operation in queuedByIntake[intakeID] ?? [] {
-                    outcomes.append(acknowledge(
-                        operation, now: now,
-                        outcome: .superseded(operationID: operation.operationID, detail: nil)))
+                    outcomes.append(withdraw(operation))
                 }
                 continue
             case .covered:
@@ -1509,6 +1511,17 @@ public struct RelayDeliveryWorker: Sendable {
     /// journal does not know it, so the row is still queued. Reporting that as resolved would let this run
     /// send a later revision for the same intake while the earlier one is still pending — and the receiver
     /// would then answer the newer one as stale on the attempt after that.
+    /// Settles an operation that is never going to be sent.
+    private func withdraw(_ operation: OutboxOperation) -> RelayDeliveryOutcome {
+        do {
+            try store.withdraw(operationID: operation.operationID)
+            return .superseded(operationID: operation.operationID, detail: nil)
+        } catch {
+            return .notAcknowledged(
+                operationID: operation.operationID, detail: "the journal could not take the operation off the queue")
+        }
+    }
+
     private func acknowledge(
         _ operation: OutboxOperation, now: Date, outcome: RelayDeliveryOutcome
     ) -> RelayDeliveryOutcome {

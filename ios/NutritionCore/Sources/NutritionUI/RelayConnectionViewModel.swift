@@ -38,6 +38,9 @@ public final class RelayConnectionViewModel: ObservableObject {
     /// Runs after a connection is saved, so what is queued goes without waiting for the next app event.
     public var didConnect: @MainActor () async -> Void = {}
 
+    /// Runs after a disconnect, even one that could not remove the token: sending is off either way.
+    public var didDisconnect: @MainActor () -> Void = {}
+
     /// True while Erase all data or a restore runs. Set by the app once the model that knows is built.
     public var isBusy: @MainActor () -> Bool = { false }
 
@@ -147,16 +150,22 @@ public final class RelayConnectionViewModel: ObservableObject {
         refresh()
     }
 
+    /// Takes consent back at once, without waiting for a send in progress: a receiver that never answers must
+    /// not keep sending on. What that send already put on the wire cannot be recalled.
     public func disconnect() async {
-        await change(failure: Self.removeFailedMessage) {
-            do {
-                try link.disconnect()
-                tokenMayRemain = false
-            } catch {
-                tokenMayRemain = true
-                throw error
-            }
+        guard !isWorking else { return }
+        isWorking = true
+        defer { isWorking = false }
+        do {
+            try link.disconnect()
+            tokenMayRemain = false
+            errorMessage = nil
+        } catch {
+            tokenMayRemain = true
+            errorMessage = Self.removeFailedMessage
         }
+        didDisconnect()
+        refresh()
     }
 
     /// Changes the stored connection while holding the relay gate, so no run is using it. A run still going

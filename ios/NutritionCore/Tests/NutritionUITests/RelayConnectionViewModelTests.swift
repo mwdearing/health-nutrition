@@ -86,6 +86,26 @@ final class RelayConnectionViewModelTests: XCTestCase {
         await gate.leave()
     }
 
+    func testADisconnectDoesNotWaitForARunThatIsStillSending() async {
+        let store = FailingStore()
+        let consent = InMemoryRelayConsentStore()
+        let gate = DeliveryRunGate()
+        let model = makeModel(store: store, consent: consent, gate: gate)
+        await model.connect()
+        var withdrawn = 0
+        model.didDisconnect = { withdrawn += 1 }
+        await gate.enter()
+
+        await model.disconnect()
+
+        XCTAssertFalse(consent.isGranted)
+        XCTAssertNil(try store.inner.load())
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.state, .notConnected)
+        XCTAssertEqual(withdrawn, 1)
+        await gate.leave()
+    }
+
     func testAnEraseInProgressRefusesAConnect() async {
         let store = FailingStore()
         let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
