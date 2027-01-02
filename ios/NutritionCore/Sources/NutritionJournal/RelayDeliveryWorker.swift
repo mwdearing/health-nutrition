@@ -1513,12 +1513,6 @@ public struct RelayDeliveryWorker: Sendable {
 
     // MARK: - Recording
 
-    /// Acknowledges a delivered row, so `pendingOutbox()` stops offering it.
-    ///
-    /// **A failed acknowledgement is unresolved, not delivered.** The receiver holds the operation but the
-    /// journal does not know it, so the row is still queued. Reporting that as resolved would let this run
-    /// send a later revision for the same intake while the earlier one is still pending — and the receiver
-    /// would then answer the newer one as stale on the attempt after that.
     /// Settles an operation that is never going to be sent.
     private func withdraw(_ operation: OutboxOperation) -> RelayDeliveryOutcome {
         do {
@@ -1530,6 +1524,12 @@ public struct RelayDeliveryWorker: Sendable {
         }
     }
 
+    /// Acknowledges a delivered row, so `pendingOutbox()` stops offering it.
+    ///
+    /// **A failed acknowledgement is unresolved, not delivered.** The receiver holds the operation but the
+    /// journal does not know it, so the row is still queued. Reporting that as resolved would let this run
+    /// send a later revision for the same intake while the earlier one is still pending — and the receiver
+    /// would then answer the newer one as stale on the attempt after that.
     private func acknowledge(
         _ operation: OutboxOperation, now: Date, outcome: RelayDeliveryOutcome
     ) -> RelayDeliveryOutcome {
