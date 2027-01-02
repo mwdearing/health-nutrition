@@ -35,7 +35,7 @@ public final class RelayConnectionViewModel: ObservableObject {
     /// The receiver's host, while a connection is in use.
     @Published public private(set) var receiverHost: String?
 
-    /// The last request to the receiver got no reply.
+    /// The last request to the receiver got no usable reply.
     @Published public private(set) var isUnreachable = false
 
     /// Runs after a connection is saved, so what is queued goes without waiting for the next app event.
@@ -69,7 +69,7 @@ public final class RelayConnectionViewModel: ObservableObject {
             return tokenMayRemain ? "Sending is off. The token is still on this phone." : "Not connected."
         case .connected:
             return isUnreachable
-                ? "On, but your receiver did not answer the last time. The app will try again."
+                ? "On, but the last try got no usable answer from your receiver. The app will try again."
                 : "On. New entries are sent to your receiver."
         case .unreadable: return "The saved connection can't be read right now. Try again."
         case .paused(.tokenRejected):

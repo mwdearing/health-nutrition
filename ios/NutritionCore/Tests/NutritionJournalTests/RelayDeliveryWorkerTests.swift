@@ -525,6 +525,24 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertFalse(link.isUnreachable)
     }
 
+    func testAGatewayErrorCountsAsNoAnswer() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let transport = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        transport.answerCapabilities(status: 502)
+        let link = try connectedLink(at: when)
+
+        await makeRunner(store: store, link: link, transport: transport).run(now: when)
+
+        XCTAssertTrue(link.isUnreachable)
+    }
+
+    func testATokenBodyEchoedWithoutItsPrefixIsRemoved() {
+        XCTAssertEqual(
+            RelayDeliveryWorker.cappedReceiverText("bad token " + String(repeating: "a", count: 43) + "."),
+            "bad token [token removed].")
+    }
+
     func testAReceiverChangedAfterThePassTookItGetsNothing() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(), components: components(), product: nil, now: when)

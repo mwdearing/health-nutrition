@@ -131,7 +131,7 @@ public struct RelayDeliveryRunner: Sendable {
     }
 }
 
-/// Notes whether the last request of a pass got any reply from the receiver.
+/// Notes whether the last request of a pass got a usable reply from the receiver.
 private actor ReachabilityRecorder: IntakeContextTransport {
     private let base: any IntakeContextTransport
     /// Nil until a request finishes. A canceled one says nothing about the receiver.
@@ -154,10 +154,11 @@ private actor ReachabilityRecorder: IntakeContextTransport {
     ) async throws -> IntakeContextTransportResponse {
         do {
             let response = try await request()
-            replied = true
+            // A proxy answers these for a receiver that is down.
+            replied = !(502...504).contains(response.statusCode)
             return response
         } catch {
-            if !(error is CancellationError) && (error as? URLError)?.code != .cancelled { replied = false }
+            if !Task.isCancelled && !(error is CancellationError) { replied = false }
             throw error
         }
     }

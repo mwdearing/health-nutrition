@@ -64,7 +64,7 @@ final class RelayConnectionViewModelTests: XCTestCase {
 
         XCTAssertEqual(
             model.statusMessage,
-            "On, but your receiver did not answer the last time. The app will try again.")
+            "On, but the last try got no usable answer from your receiver. The app will try again.")
     }
 
     func testBadInputIsRefusedWithoutEchoingIt() async {
