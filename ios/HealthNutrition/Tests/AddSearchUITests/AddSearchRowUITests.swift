@@ -71,13 +71,18 @@ final class AddSearchRowUITests: XCTestCase {
         let name = app.textFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 20), "the details form has no Name field")
         name.tap()
+        // Typing before the field has focus fails on a slow runner, so wait for it and tap once more (#1480).
+        if !pollUntil(timeout: 5, { (name.value(forKey: "hasKeyboardFocus") as? Bool) == true }) { name.tap() }
+        XCTAssertTrue(pollUntil(timeout: 10, { (name.value(forKey: "hasKeyboardFocus") as? Bool) == true }),
+                      "Name did not get keyboard focus")
         name.typeText(entryName)
         // Return puts the Name keyboard away, so it cannot cover the Amount field in a sheet that sits lower than a full-screen cover.
         name.typeText("\n")
         let amount = app.textFields["Amount"]
         XCTAssertTrue(amount.waitForExistence(timeout: 10), "the details form has no Amount field")
         amount.tap()
-        XCTAssertTrue((amount.value(forKey: "hasKeyboardFocus") as? Bool) == true,
+        if !pollUntil(timeout: 5, { (amount.value(forKey: "hasKeyboardFocus") as? Bool) == true }) { amount.tap() }
+        XCTAssertTrue(pollUntil(timeout: 10, { (amount.value(forKey: "hasKeyboardFocus") as? Bool) == true }),
                       "Amount did not get keyboard focus. amount=\(amount.frame) keyboard=\(app.keyboards.firstMatch.exists ? "\(app.keyboards.firstMatch.frame)" : "none")")
         amount.typeText("2")
         // The decimal keypad has no Return key; its Done button puts it away so Log is not covered.
