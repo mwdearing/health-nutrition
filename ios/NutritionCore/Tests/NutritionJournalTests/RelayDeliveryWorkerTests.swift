@@ -509,6 +509,22 @@ final class RelayDeliveryWorkerTests: XCTestCase {
         XCTAssertNil(link.pause)
     }
 
+    func testAnUnansweredRequestIsRememberedUntilTheReceiverReplies() async throws {
+        let store = try makeStore(try makeDirectory())
+        try store.create(sampleIntake(), components: components(), product: nil, now: when)
+        let down = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        down.failCapabilities(with: URLError(.cannotConnectToHost))
+        let link = try connectedLink(at: when)
+
+        await makeRunner(store: store, link: link, transport: down).run(now: when)
+
+        XCTAssertTrue(link.isUnreachable)
+        let up = FakeIntakeContextTransport(capabilities: Self.capabilities())
+        up.answerEverythingAccepted()
+        await makeRunner(store: store, link: link, transport: up).run(now: when.addingTimeInterval(86_400))
+        XCTAssertFalse(link.isUnreachable)
+    }
+
     func testAReceiverChangedAfterThePassTookItGetsNothing() async throws {
         let store = try makeStore(try makeDirectory())
         try store.create(sampleIntake(), components: components(), product: nil, now: when)

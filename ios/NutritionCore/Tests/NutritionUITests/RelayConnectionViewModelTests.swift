@@ -54,6 +54,19 @@ final class RelayConnectionViewModelTests: XCTestCase {
         XCTAssertNil(model.errorMessage)
     }
 
+    func testAnUnansweredReceiverIsStated() async {
+        let consent = InMemoryRelayConsentStore()
+        let model = makeModel(store: FailingStore(), consent: consent)
+        await model.connect()
+        consent.setUnreachable(true)
+
+        model.refresh()
+
+        XCTAssertEqual(
+            model.statusMessage,
+            "On, but your receiver did not answer the last time. The app will try again.")
+    }
+
     func testBadInputIsRefusedWithoutEchoingIt() async {
         let store = FailingStore()
         let model = makeModel(store: store, consent: InMemoryRelayConsentStore())
