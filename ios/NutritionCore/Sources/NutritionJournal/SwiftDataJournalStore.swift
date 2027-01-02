@@ -1129,6 +1129,7 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
     private let storeURL: URL
     private let fileOperations: StoreFileOperations
     private let enabledDestinations: Set<JournalDestination>
+    private var relayAccepts: (@Sendable (Date) -> Bool)?
     /// Reads the time for the undo window and the outbox hold. The app uses the system clock; tests inject their own.
     private let clock: @Sendable () -> Date
 
@@ -1139,8 +1140,15 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
 
     /// Opens or creates the store file at `url`. Destinations not in `enabledDestinations` get a
     /// disabled projection and no outbox operation.
-    public convenience init(url: URL, enabledDestinations: Set<JournalDestination> = [.healthKit, .relay]) throws {
+    ///
+    /// `relayAccepts` narrows the relay further, asked at each write with the instant the entry was first
+    /// logged. Nil adds no condition.
+    public convenience init(
+        url: URL, enabledDestinations: Set<JournalDestination> = [.healthKit, .relay],
+        relayAccepts: (@Sendable (Date) -> Bool)? = nil
+    ) throws {
         try self.init(url: url, enabledDestinations: enabledDestinations, fileOperations: .system)
+        self.relayAccepts = relayAccepts
     }
 
     init(
@@ -2390,7 +2398,10 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
     ) {
         let hash = Self.fingerprint(payload)
         for destination in JournalDestination.allCases {
-            let enabled = enabledDestinations.contains(destination)
+            var enabled = enabledDestinations.contains(destination)
+            if enabled, destination == .relay, let relayAccepts {
+                enabled = Self.firstLogged(intakeID: intakeID, in: context).map(relayAccepts) ?? false
+            }
             context.insert(ProjectionRecord(
                 intakeID: intakeID, revision: revision, destinationRaw: destination.rawValue,
                 actionRaw: kind.rawValue,
@@ -2403,6 +2414,13 @@ public final class SwiftDataJournalStore: JournalDeliverySuspension, JournalDele
                     deletedAt: deletedAt))
             }
         }
+    }
+
+    /// The earliest instant any revision of the intake was written, the one being written included.
+    private static func firstLogged(intakeID: String, in context: ModelContext) -> Date? {
+        let rows = try? context.fetch(FetchDescriptor<RevisionRecord>(
+            predicate: #Predicate<RevisionRecord> { $0.intakeID == intakeID }))
+        return rows?.map(\.createdAt).min()
     }
 
     private static func supersedeProjections(of intakeID: String, in context: ModelContext) throws {

@@ -7,6 +7,13 @@ the same revisions into HealthKit, and this worker sends them to the receiver, w
 what was eaten including the parts HealthKit has no quantity type for. The encoding is
 `IntakeContextEncoder`; `docs/intake-context.md` is the contract mapping.
 
+## Only what is logged after connecting
+Consent is kept with the instant it was given (`RelayConsentStore.grantedSince`). The journal queues a
+revision for the relay only when the entry was first logged from that instant on, and the worker settles
+unsent any queued operation of an older entry. A new token for the same address keeps the instant. A
+disconnect, or a connect to another address, starts over, so nothing logged earlier goes to it, and that
+includes later edits and deletes of those entries.
+
 ## Delivery is off
 **Nothing in the app enables the relay destination, so nothing is ever queued for this worker and every
 run finds an empty queue.** `AppServices` opens the journal store with `.healthKit` alone in a debug

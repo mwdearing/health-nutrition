@@ -218,6 +218,9 @@ public struct RelayDeliveryWorker: Sendable {
     private let tombstones: @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone
     /// The intake token, asked for once per batch so a rotation mid-run is not a stale credential.
     private let token: RelayTokenProvider
+    /// Whether an entry first logged at the given instant may go to this receiver. An operation of one that may
+    /// not is settled unsent: it was queued for an earlier connection.
+    private let accepts: (@Sendable (Date) -> Bool)?
 
     public init(
         store: any RelayDeliveryStore,
@@ -229,7 +232,8 @@ public struct RelayDeliveryWorker: Sendable {
         links: @escaping RelayLinkProvider = { _, _ in [] },
         tombstones: @escaping @Sendable (Intake, IntakeRevision, Date) -> IntakeContextTombstone = {
             intake, _, deletedAt in IntakeContextTombstone(intakeID: intake.id, deletedAt: deletedAt)
-        }
+        },
+        accepts: (@Sendable (Date) -> Bool)? = nil
     ) {
         self.store = store
         self.transport = transport
@@ -239,6 +243,7 @@ public struct RelayDeliveryWorker: Sendable {
         self.links = links
         self.tombstones = tombstones
         self.gate = gate
+        self.accepts = accepts
     }
 
     /// Processes every due `.relay` operation once and reports what each one did.
@@ -304,6 +309,19 @@ public struct RelayDeliveryWorker: Sendable {
             // The operations this delete retracts: everything queued before it for the same intake. A
             // suspended one among them is finished with rather than parked — see the branch below.
             let retracted = Self.retractedByQueuedDelete(queuedByIntake[intakeID] ?? [])
+            switch coverage(intakeID: intakeID) {
+            case .unknown:
+                continue
+            case .earlier:
+                for operation in queuedByIntake[intakeID] ?? [] {
+                    outcomes.append(acknowledge(
+                        operation, now: now,
+                        outcome: .superseded(operationID: operation.operationID, detail: nil)))
+                }
+                continue
+            case .covered:
+                break
+            }
             for operation in queuedByIntake[intakeID] ?? [] {
                 if let blocker = blocking[intakeID] {
                     outcomes.append(.blocked(operationID: operation.operationID, blockedBy: blocker))
@@ -384,6 +402,18 @@ public struct RelayDeliveryWorker: Sendable {
             if let blocker = blocking[projection.intakeID] {
                 outcomes.append(.blocked(operationID: projection.operationID, blockedBy: blocker))
                 continue
+            }
+            // The same condition as for queued operations: links of an entry logged before this connection
+            // are not sent either.
+            switch coverage(intakeID: projection.intakeID) {
+            case .unknown:
+                continue
+            case .earlier:
+                await projections.resolve(projection, with: .superseded)
+                outcomes.append(.superseded(operationID: projection.operationID, detail: nil))
+                continue
+            case .covered:
+                break
             }
             // **A projection of an older revision waits on the newer upsert queued beside it**, and is settled
             // after this run's sends rather than here. A newer revision's upsert carries a complete link
@@ -650,6 +680,25 @@ public struct RelayDeliveryWorker: Sendable {
         /// Not superseded: an Undo brings the intake back, and an acknowledged upsert is never sent.
         case heldForUndo(until: Date)
         case encoded(RelayEncodedOperation)
+    }
+
+    /// Whether the entry may go to this receiver, by when it was first logged.
+    private enum RelayCoverage {
+        case covered
+        /// Logged for an earlier connection: what is queued for it is settled unsent.
+        case earlier
+        /// Its revisions could not be read, so nothing of it is sent this run and it stays queued.
+        case unknown
+    }
+
+    private func coverage(intakeID: String) -> RelayCoverage {
+        guard let accepts else { return .covered }
+        let revisions: [IntakeRevision]
+        do { revisions = try store.revisions(of: intakeID) } catch { return .unknown }
+        // An intake the journal no longer holds has nothing to send, and the encoding below settles what is
+        // still queued for it.
+        guard let first = revisions.map(\.createdAt).min() else { return .covered }
+        return accepts(first) ? .covered : .earlier
     }
 
     // MARK: - Encoding

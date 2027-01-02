@@ -170,39 +170,50 @@ public struct KeychainRelayConnectionStore: RelayConnectionStore {
 }
 #endif
 
-/// The person's yes to delivering to the relay. It is kept in the app's defaults, apart from the Keychain item:
-/// deleting the app removes it and leaves the item, so a reinstall stays off.
+/// The person's yes to delivering to the relay, and since when. It is kept in the app's defaults, apart from the
+/// Keychain item: deleting the app removes it and leaves the item, so a reinstall stays off.
 public protocol RelayConsentStore: Sendable {
-    var isGranted: Bool { get }
-    func grant()
+    /// When the yes was given for the receiver now in use, or nil without one. Only entries logged from this
+    /// instant on are ever sent.
+    var grantedSince: Date? { get }
+    func grant(since: Date)
     func revoke()
+}
+
+extension RelayConsentStore {
+    public var isGranted: Bool { grantedSince != nil }
+
+    /// Whether an entry first logged at `loggedAt` may be sent.
+    public func covers(entryLoggedAt loggedAt: Date) -> Bool {
+        grantedSince.map { loggedAt >= $0 } ?? false
+    }
 }
 
 /// Keeps consent in memory, for tests and previews.
 public final class InMemoryRelayConsentStore: RelayConsentStore, @unchecked Sendable {
     private let lock = NSLock()
-    private var granted: Bool
+    private var since: Date?
 
     public init(granted: Bool = false) {
-        self.granted = granted
+        since = granted ? .distantPast : nil
     }
 
-    public var isGranted: Bool { lock.withLock { granted } }
-    public func grant() { lock.withLock { granted = true } }
-    public func revoke() { lock.withLock { granted = false } }
+    public var grantedSince: Date? { lock.withLock { since } }
+    public func grant(since date: Date) { lock.withLock { since = date } }
+    public func revoke() { lock.withLock { since = nil } }
 }
 
 /// Consent in a defaults domain, under one key.
 public final class UserDefaultsRelayConsentStore: RelayConsentStore, @unchecked Sendable {
-    static let key = "relay.consentGranted"
+    static let key = "relay.consentSince"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 
-    public var isGranted: Bool { defaults.bool(forKey: Self.key) }
-    public func grant() { defaults.set(true, forKey: Self.key) }
+    public var grantedSince: Date? { defaults.object(forKey: Self.key) as? Date }
+    public func grant(since: Date) { defaults.set(since, forKey: Self.key) }
     public func revoke() { defaults.removeObject(forKey: Self.key) }
 }
 
@@ -224,10 +235,20 @@ public struct RelayLink: Sendable {
     }
 
     /// Consent is given last, so a failed save leaves delivery off.
-    public func connect(_ connection: RelayConnection) throws {
+    ///
+    /// A new token for the receiver already in use keeps the instant consent was given, so what is queued for it
+    /// still goes. Any other connect starts from `now`: nothing logged earlier is sent to it.
+    public func connect(_ connection: RelayConnection, now: Date = Date()) throws {
+        let earlier = consent.grantedSince
+        let sameReceiver = earlier != nil && (try? connections.load())?.baseURL == connection.baseURL
         consent.revoke()
         try connections.save(connection)
-        consent.grant()
+        consent.grant(since: sameReceiver ? earlier ?? now : now)
+    }
+
+    /// Whether an entry first logged at `loggedAt` is one the current connection may be sent.
+    public func covers(entryLoggedAt loggedAt: Date) -> Bool {
+        consent.covers(entryLoggedAt: loggedAt)
     }
 
     /// Consent goes first, so delivery stays off even when the item cannot be removed.
